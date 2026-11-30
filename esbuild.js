@@ -82,6 +82,36 @@ async function main() {
 		plugins: [esbuildProblemMatcherPlugin],
 	});
 
+	// Session host daemon: ESM because libghostty-vt-node is ESM-only. The two
+	// native packages stay external and ship in node_modules next to dist/.
+	const daemonCtx = await esbuild.context({
+		entryPoints: ['src/host/daemon.mts'],
+		bundle: true,
+		format: 'esm',
+		minify: production,
+		sourcemap: !production,
+		sourcesContent: false,
+		platform: 'node',
+		outfile: 'dist/host-daemon.mjs',
+		external: ['node-pty', '@coder/libghostty-vt-node'],
+		logLevel: 'silent',
+		plugins: [esbuildProblemMatcherPlugin],
+	});
+
+	// Attach client: runs inside the VS Code terminal, no dependencies.
+	const clientCtx = await esbuild.context({
+		entryPoints: ['src/host/client.ts'],
+		bundle: true,
+		format: 'cjs',
+		minify: production,
+		sourcemap: !production,
+		sourcesContent: false,
+		platform: 'node',
+		outfile: 'dist/host-client.js',
+		logLevel: 'silent',
+		plugins: [esbuildProblemMatcherPlugin],
+	});
+
 	// Webview: the browser/IIFE React bundle for the sidebar Sessions list, loaded
 	// by a panel shell. React is bundled in (no externals); JSX uses the automatic
 	// runtime.
@@ -101,7 +131,7 @@ async function main() {
 		logLevel: 'silent',
 	});
 
-	const contexts = [hostCtx, webviewCtx];
+	const contexts = [hostCtx, daemonCtx, clientCtx, webviewCtx];
 	if (watch) {
 		await Promise.all(contexts.map((c) => c.watch()));
 		watchTailwind();

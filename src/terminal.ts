@@ -3,19 +3,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import { encodeProjectPath } from './transcript.js'
-import {
-  attachArgs,
-  disableTmux,
-  hasSession,
-  initTmux,
-  killSession,
-  listSessions,
-  sendKeys,
-  terminalEnv,
-  tmuxBinary,
-  tmuxReady,
-} from './tmux.js'
-import type { TmuxSession } from './tmux.js'
+import { disableMux, hasSession, initMux, killSession, launchSpec, listSessions, muxReady, sendKeys } from './mux.js'
+import type { MuxSession } from './mux.js'
 
 /**
  * Sessions are hosted one of two ways.
@@ -77,7 +66,7 @@ const LAUNCH_FAILURE_MS = 3_000
  * Session ids killed via `killSessionProcess`. `tmux kill-session` closes the
  * attached client the same way a real launch failure would, so the close
  * listener needs to tell "we just killed this on purpose" apart from "tmux
- * itself is broken" before it reaches for `disableTmux()`.
+ * itself is broken" before it reaches for `disableMux()`.
  */
 const intentionalKills = new Set<string>()
 
@@ -123,7 +112,7 @@ function ensureCloseListener(): void {
       return
     }
     if (code !== undefined && code !== 0 && Date.now() - launchedAt < LAUNCH_FAILURE_MS) {
-      disableTmux()
+      disableMux()
       void vscode.window.showWarningMessage(
         'Claude Code Sessions Manager could not start its tmux session; falling back to one terminal per session.',
       )
@@ -166,17 +155,17 @@ export function initTerminals(context: vscode.ExtensionContext): void {
     legacy.set(id, term)
   }
 
-  // Resolving the tmux binary can cost a login-shell probe (~1s), which has no
-  // business sitting on the activation path.
-  setTimeout(() => {
-    initTmux(context)
-    if (!tmuxReady()) {
+  // Resolving the backend can cost a login-shell probe (~1s) or a daemon start,
+  // which have no business sitting on the activation path.
+  const adopt = async (): Promise<void> => {
+    await initMux(context)
+    if (!muxReady()) {
       return
     }
     const live = listSessions()
-    // A restored terminal whose session tmux now hosts is a dead attach client
-    // from before the reload, not a live legacy terminal. Reclassify it — but
-    // leave it on screen; it's replaced when the user next opens that session.
+    // A restored terminal whose session the backend now hosts is a dead attach
+    // client from before the reload, not a live legacy terminal. Reclassify it,
+    // but leave it on screen; it's replaced when the user next opens that session.
     for (const [id, term] of candidates) {
       if (live.has(id) && legacy.get(id) === term) {
         legacy.delete(id)
@@ -184,7 +173,18 @@ export function initTerminals(context: vscode.ExtensionContext): void {
       }
     }
     reapDeadSessions(live)
-  }, 0)
+  }
+  setTimeout(() => void adopt(), 0)
+
+  // The setting is read live; start the newly selected backend without a reload.
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('heroCode.terminalMultiplexer')) {
+        sessionCache = undefined
+        void initMux(context)
+      }
+    }),
+  )
 }
 
 /** Foreground commands that mean the pane is idle at a prompt. */
@@ -201,7 +201,7 @@ const SHELL_COMMANDS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash', 'ksh', 'tcs
  * the poll instead would make a pane vanish out from under someone who quit
  * Claude to run `git log`.
  */
-function reapDeadSessions(live: Map<string, TmuxSession>): void {
+function reapDeadSessions(live: Map<string, MuxSession>): void {
   for (const [id, session] of live) {
     if (!session.attached && SHELL_COMMANDS.has(session.command)) {
       killSession(id)
@@ -243,7 +243,7 @@ function dockPanelRight(): void {
  * if the tmux session doesn't exist yet. Disposing the previous attach terminal
  * only SIGHUPs its tmux client — that session's `claude` carries on.
  */
-function attachTmuxTerminal(sessionId: string, name: string, cwd: string, claudeCmd: string): void {
+function attachHostedTerminal(sessionId: string, name: string, cwd: string, claudeCmd: string): void {
   if (attached?.id === sessionId) {
     attached.terminal.show()
     return
@@ -255,11 +255,12 @@ function attachTmuxTerminal(sessionId: string, name: string, cwd: string, claude
   stale.get(sessionId)?.dispose()
   stale.delete(sessionId)
 
+  const spec = launchSpec(sessionId, cwd, claudeCmd)
   const terminal = vscode.window.createTerminal({
     name,
-    shellPath: tmuxBinary(),
-    shellArgs: attachArgs(sessionId, cwd, claudeCmd),
-    env: terminalEnv(),
+    shellPath: spec.shellPath,
+    shellArgs: spec.shellArgs,
+    env: spec.env,
     location: vscode.TerminalLocation.Panel,
     // tmux already persists what matters (the `claude` process), so VS Code's
     // own persistence would only contribute zombies: after an app restart it
@@ -300,7 +301,7 @@ export function openSessionTerminal(sessionId: string, title?: string, resumeId?
   const target = resumeId || sessionId
   const name = formatName(title || `Claude ${sessionId.slice(0, 8)}`, sessionId)
 
-  if (tmuxReady()) {
+  if (muxReady()) {
     // An existing tmux session ignores cwd and the command, so an unresolvable
     // workspace folder only blocks the case where we'd actually be creating one.
     const cwd = findSessionCwd(target) ?? (hasSession(sessionId) ? os.homedir() : undefined)
@@ -310,7 +311,7 @@ export function openSessionTerminal(sessionId: string, title?: string, resumeId?
       )
       return
     }
-    attachTmuxTerminal(sessionId, name, cwd, `claude --resume ${target}`)
+    attachHostedTerminal(sessionId, name, cwd, `claude --resume ${target}`)
     return
   }
 
@@ -345,8 +346,8 @@ export function openNewSessionTerminal(cwd: string, sessionId: string): void {
 
   const name = formatName(`Claude (${path.basename(cwd)})`, sessionId)
 
-  if (tmuxReady()) {
-    attachTmuxTerminal(sessionId, name, cwd, `claude --session-id ${sessionId}`)
+  if (muxReady()) {
+    attachHostedTerminal(sessionId, name, cwd, `claude --session-id ${sessionId}`)
     return
   }
 
@@ -363,10 +364,10 @@ export function openNewSessionTerminal(cwd: string, sessionId: string): void {
 }
 
 /** One tmux round trip per poll tick, however many pending rows there are. */
-let sessionCache: { at: number; ids: Map<string, TmuxSession> } | undefined
+let sessionCache: { at: number; ids: Map<string, MuxSession> } | undefined
 const CACHE_TTL_MS = 2_000
 
-function cachedSessions(): Map<string, TmuxSession> {
+function cachedSessions(): Map<string, MuxSession> {
   if (sessionCache && Date.now() - sessionCache.at < CACHE_TTL_MS) {
     return sessionCache.ids
   }
@@ -390,7 +391,7 @@ export function hasSessionTerminal(sessionId: string): boolean {
   if (launchedAt !== undefined && Date.now() - launchedAt < LAUNCH_GRACE_MS) {
     return true
   }
-  return tmuxReady() && cachedSessions().has(sessionId)
+  return muxReady() && cachedSessions().has(sessionId)
 }
 
 /**
@@ -412,7 +413,7 @@ export function isSessionOnScreen(sessionId: string): boolean {
  * disk is untouched, so the session stays resumable afterward.
  */
 export function killSessionProcess(sessionId: string): void {
-  if (tmuxReady() && hasSession(sessionId)) {
+  if (muxReady() && hasSession(sessionId)) {
     intentionalKills.add(sessionId)
     killSession(sessionId)
     sessionCache = undefined
@@ -437,7 +438,7 @@ export function mentionInSessionTerminal(sessionId: string, text: string): boole
     return true
   }
 
-  if (!tmuxReady() || !hasSession(sessionId)) {
+  if (!muxReady() || !hasSession(sessionId)) {
     return false
   }
   if (!sendKeys(sessionId, text)) {

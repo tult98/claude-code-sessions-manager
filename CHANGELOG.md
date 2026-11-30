@@ -2,6 +2,19 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.31] - 2026-11-30
+
+### Added
+
+- **Experimental built-in session host (`heroCode.terminalMultiplexer: "builtin"`).** An
+  alternative to tmux: the extension runs its own small background process that owns each
+  session's pseudo-terminal and tracks its screen with libghostty-vt. Switching sessions
+  restores the screen and the session you leave keeps working, and the terminal is an
+  ordinary VS Code one, so text selects natively without holding Shift. It needs prebuilt
+  native modules and currently works on Apple Silicon Macs only; elsewhere it falls back to
+  one terminal per session. Sessions already running under tmux are not migrated. The
+  default (`auto`, tmux) is unchanged.
+
 ## [0.0.30] - 2026-11-12
 
 ### Fixed

@@ -2,7 +2,7 @@
   "name": "hero-code",
   "displayName": "Claude Code Sessions Manager",
   "description": "See every Claude Code session at a glance: live Working / Waiting / Idle status, instant switching in one terminal, and a ping when a session needs you.",
-  "version": "0.0.30",
+  "version": "0.0.31",
   "publisher": "tule",
   "icon": "media/icon.png",
   "license": "MIT",
@@ -39,10 +39,12 @@
           "type": "string",
           "enum": [
             "auto",
+            "builtin",
             "off"
           ],
           "enumDescriptions": [
             "Run each session in a background tmux session so a single terminal can switch between them instantly and the session you switch away from keeps working (default). Falls back to one terminal per session when tmux is unavailable.",
+            "Run sessions in the extension's own background session host (no tmux needed; currently Apple Silicon Macs only, since both native modules need a prebuilt binary; other platforms fall back to one terminal per session). Native text selection works without holding Shift. Sessions already running under tmux are not migrated.",
             "Open one integrated terminal per session."
           ],
           "default": "auto",
@@ -185,6 +187,8 @@
     "demo": "node scripts/demo/record.mjs"
   },
   "dependencies": {
+    "@coder/libghostty-vt-node": "0.1.0-beta.7",
+    "node-pty": "1.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -202,5 +206,6 @@
     "tailwindcss": "^4.0.0",
     "typescript": "^5.x",
     "typescript-eslint": "^8.x"
-  }
+  },
+  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

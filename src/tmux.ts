@@ -75,7 +75,7 @@ export function tmuxReady(): boolean {
 
 /** The `heroCode.terminalMultiplexer` setting, read live so it needs no reload. */
 function configuredOn(): boolean {
-  return vscode.workspace.getConfiguration('heroCode').get<string>('terminalMultiplexer') !== 'off'
+  return (vscode.workspace.getConfiguration('heroCode').get<string>('terminalMultiplexer') ?? 'auto') === 'auto'
 }
 
 /**

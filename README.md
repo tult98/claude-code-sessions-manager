@@ -37,6 +37,13 @@ the session you leave keeps working in the background. Your own `~/.tmux.conf` i
 loaded. Without tmux, each session gets its own integrated terminal. Resuming a finished
 session runs `claude --resume` for you.
 
+**Experimental: built-in session host.** Set `heroCode.terminalMultiplexer` to `builtin` to
+skip tmux. The extension runs its own small background process that owns each session's
+pseudo-terminal and tracks its screen with [libghostty-vt](https://github.com/ghostty-org/ghostty),
+so the terminal is an ordinary VS Code one: text selects natively, with no Shift needed. It
+needs prebuilt native modules, so it currently works on Apple Silicon Macs only; elsewhere it
+falls back to one terminal per session. Sessions already running under tmux aren't migrated.
+
 ![Switching between sessions in a single terminal](media/demo/switch.gif)
 
 ### Never miss a prompt
@@ -80,7 +87,7 @@ Requires VS Code 1.90 or later.
 
 | Setting                                  | Default               | Description                                                                         |
 | ---------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
-| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `off` uses one terminal per session. |
+| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `builtin` uses the extension's own session host (Apple Silicon only, experimental); `off` uses one terminal per session. |
 | `heroCode.tmuxPath`                      | _(auto-detect)_       | Absolute path to `tmux`.                                                            |
 | `heroCode.notifications.enabled`         | `true`                | Master switch for notifications.                                                    |
 | `heroCode.notifications.onNeedsInput`    | `true`                | Notify when a session waits on a permission prompt or question.                     |
