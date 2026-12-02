@@ -128,7 +128,8 @@ interface InspectedSession {
   session_id: string
   label: string
   active_window_id?: string
-  windows: InspectedWindow[]
+  /** Left out once the session's last window has exited; the empty session lingers. */
+  windows?: InspectedWindow[]
 }
 
 function inspect(session: string): InspectedSession | undefined {
@@ -184,7 +185,7 @@ interface Found {
 function find(sessionId: string): Found | undefined {
   for (const label of projectLabels()) {
     const session = inspect(label)
-    const window = session?.windows.find((w) => sessionIdFromWindow(w.label) === sessionId)
+    const window = session?.windows?.find((w) => sessionIdFromWindow(w.label) === sessionId)
     if (session && window) {
       return { session, window }
     }
@@ -202,7 +203,7 @@ export function rexKillSession(sessionId: string): void {
   if (!found) {
     return
   }
-  if (found.session.windows.length <= 1) {
+  if ((found.session.windows?.length ?? 0) <= 1) {
     rex(['session', 'kill', found.session.session_id])
   } else {
     rex(['window', 'close', '-s', found.session.session_id, found.window.window_id])
@@ -270,7 +271,7 @@ export function rexOpen(sessionId: string, cwd: string, claudeCmd: string): void
   }
 
   const session = inspect(target.session)
-  const window = session?.windows.find((w) => w.label === target.window)
+  const window = session?.windows?.find((w) => w.label === target.window)
   if (session && window) {
     reveal(session, window.window_id)
   }
