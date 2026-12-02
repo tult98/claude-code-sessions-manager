@@ -37,12 +37,12 @@ the session you leave keeps working in the background. Your own `~/.tmux.conf` i
 loaded. Without tmux, each session gets its own integrated terminal. Resuming a finished
 session runs `claude --resume` for you.
 
-**Experimental: built-in session host.** Set `heroCode.terminalMultiplexer` to `builtin` to
-skip tmux. The extension runs its own small background process that owns each session's
-pseudo-terminal and tracks its screen with [libghostty-vt](https://github.com/ghostty-org/ghostty),
-so the terminal is an ordinary VS Code one: text selects natively, with no Shift needed. It
-needs prebuilt native modules, so it currently works on Apple Silicon Macs only; elsewhere it
-falls back to one terminal per session. Sessions already running under tmux aren't migrated.
+**Rex mode.** Set `heroCode.terminalMultiplexer` to `rex` to host sessions in
+Rex instead of tmux. Each workspace folder becomes a rex session named
+after the folder, and each Claude session is a window in it. No VS Code terminal opens:
+clicking a row or **+** creates or focuses the window and brings it up in the Rex app, where
+you view and type into it. It needs the `rex` CLI. Two folders with the same name share one
+rex session. Sessions already running under tmux aren't migrated.
 
 ![Switching between sessions in a single terminal](media/demo/switch.gif)
 
@@ -87,7 +87,7 @@ Requires VS Code 1.90 or later.
 
 | Setting                                  | Default               | Description                                                                         |
 | ---------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
-| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `builtin` uses the extension's own session host (Apple Silicon only, experimental); `off` uses one terminal per session. |
+| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `rex` runs each project as a Rex session and each Claude session as a window in it, viewed in the Rex app; `off` uses one terminal per session. |
 | `heroCode.tmuxPath`                      | _(auto-detect)_       | Absolute path to `tmux`.                                                            |
 | `heroCode.notifications.enabled`         | `true`                | Master switch for notifications.                                                    |
 | `heroCode.notifications.onNeedsInput`    | `true`                | Notify when a session waits on a permission prompt or question.                     |

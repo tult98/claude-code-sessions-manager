@@ -63,7 +63,7 @@ export function initRex(): void {
     '/usr/local/bin/rex',
     path.join(os.homedir(), '.local', 'bin', 'rex'),
   ])
-  if (found && run(found, ['--version'], false) !== undefined) {
+  if (found && run(found, ['version'], false) !== undefined) {
     binary = found
   }
 }

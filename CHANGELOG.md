@@ -2,6 +2,22 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.32] - 2026-12-02
+
+### Changed
+
+- **The experimental built-in session host is replaced by a rex mode
+  (`heroCode.terminalMultiplexer: "rex"`).** Each workspace folder maps to a rex session named
+  after the folder, and each Claude session is a window inside it. Clicking a row or **+**
+  creates or focuses that window and shows it in the Rex app. No VS Code terminal opens.
+  Stopping a session closes its window, and the rex session goes with its last window. It
+  needs the `rex` CLI. A stored `builtin` value now behaves like `off`. The default (`auto`,
+  tmux) is unchanged.
+
+### Removed
+
+- The built-in host and its native dependencies (libghostty-vt and node-pty).
+
 ## [0.0.31] - 2026-11-30
 
 ### Added

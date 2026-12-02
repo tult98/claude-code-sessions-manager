@@ -27,7 +27,7 @@ import {
  * One interface over the session backends, chosen by `heroCode.terminalMultiplexer`:
  *
  * - `auto`    — a private tmux server (the default),
- * - `rex`     — one rex session per project, one rex window per Claude session,
+ * - `rex`     - a rex session per project and a rex window per Claude session,
  *                viewed in the Rex app instead of a VS Code terminal,
  * - `off`     — neither: one plain integrated terminal per session.
  *
