@@ -40,6 +40,7 @@ const WRITE_CHUNK = 16_384
 const VERIFY_QUIET_MS = 100
 const VERIFY_MAX_WAIT_MS = 300
 const VERIFY_ROUNDS = 3
+const RESIZE_DEBOUNCE_MS = 100
 const RECONNECT_DELAY_MS = 1_000
 const RECONNECT_ATTEMPTS = 30
 const APC_END = Buffer.from('\x1b\\')
@@ -80,7 +81,8 @@ class Link {
   /** Set once the first paint is on screen; failures before that belong to `start`'s caller. */
   ready = false
   owner: string | undefined
-  rexSize: Size | undefined
+  /** The block's size as rex last reported it, or as this client last set it. */
+  size: Size | undefined
   private control: RexSocket
   private data: RexSocket | undefined
   private pending = new Map<string, Pending>()
@@ -104,7 +106,7 @@ class Link {
     readonly ref: RexBlockRef,
     private on: {
       output(text: string): void
-      size(): void
+      ownerChanged(): void
       exited(): void
       lost(error: LinkError): void
     },
@@ -123,10 +125,14 @@ class Link {
     })
   }
 
-  async start(): Promise<void> {
+  async start(dims: Size | undefined): Promise<void> {
     await new Promise((resolve, reject) => (this.welcome = { resolve, reject }))
     await this.call('session.attach', { session_id: this.ref.session })
-    await this.claim()
+    await this.take()
+    this.size = (await this.blockCall('com.superlogical.terminal.size', {})) as Size
+    if (dims) {
+      await this.resize(dims)
+    }
     const { ticket } = (await this.call('data.connect', {
       session_id: this.ref.session,
       block_id: this.ref.block,
@@ -140,26 +146,45 @@ class Link {
   }
 
   /**
-   * Ask for the block, never take it: 'request' only succeeds while nobody owns
-   * it, and rex hands it over later if its owner leaves. A Rex app that owns the
-   * block keeps its size, so resizing here would make its view re-lay out.
+   * Own the block even when the Rex app owns it, so the program's width is
+   * always VS Code's. Following the app's size instead can't work: VS Code
+   * ignores a pseudoterminal's size override wherever it is larger than the
+   * panel, and drops the `undefined` that should lift one.
    */
-  async claim(): Promise<void> {
+  async take(): Promise<void> {
     const result = (await this.call('session.own_block', {
       session_id: this.ref.session,
       block_ids: [this.ref.block],
-      mode: 'request',
+      mode: 'take',
     })) as { blocks?: { block_id?: string; owner?: string | null }[] }
     this.owner = result.blocks?.find((b) => b.block_id === this.ref.block)?.owner ?? undefined
-    this.on.size()
   }
 
   ownsBlock(): boolean {
     return this.owner === this.clientId
   }
 
-  resize(dims: Size): Promise<unknown> {
-    return this.blockCall('com.superlogical.terminal.resize', { columns: dims.columns, rows: dims.rows })
+  /** Resolves true when a resize was sent, false when the block already had that size. */
+  async resize(dims: Size): Promise<boolean> {
+    if (this.size?.columns === dims.columns && this.size.rows === dims.rows) {
+      return false
+    }
+    this.size = { columns: dims.columns, rows: dims.rows }
+    await this.blockCall('com.superlogical.terminal.resize', { columns: dims.columns, rows: dims.rows })
+    return true
+  }
+
+  /** Replace the terminal's screen with the block's, after output was drawn at another size. */
+  async repaint(): Promise<void> {
+    if (this.phase !== 'live') {
+      return
+    }
+    this.stopVerify()
+    try {
+      await this.paintScreen()
+    } catch {
+      this.phase = 'live'
+    }
   }
 
   write(text: string): Promise<unknown> {
@@ -226,7 +251,7 @@ class Link {
     const change = event.payload as { block_id?: string; owner?: string }
     if (change.block_id === this.ref.block) {
       this.owner = change.owner
-      this.on.size()
+      this.on.ownerChanged()
     }
   }
 
@@ -304,8 +329,7 @@ class Link {
       return
     }
     if (msg.type === 'resize' && msg.cols && msg.rows) {
-      this.rexSize = { columns: msg.cols, rows: msg.rows }
-      this.on.size()
+      this.size = { columns: msg.cols, rows: msg.rows }
       if (this.phase === 'snapshot') {
         this.phase = 'painting'
         void this.paint()
@@ -337,28 +361,34 @@ class Link {
 
   private async paint(): Promise<void> {
     try {
-      const screen = await this.readScreen()
-      this.paintedText = screen
-      // RIS first: a repaint after a reconnect must not land on top of the old screen.
-      this.on.output('\x1bc' + screen)
+      await this.paintScreen()
       this.ready = true
-      this.phase = 'live'
-      if (this.dropped > 0) {
-        this.verify = { timer: undefined, deadline: Date.now() + VERIFY_MAX_WAIT_MS, rounds: VERIFY_ROUNDS }
-        this.armVerify(true)
-      }
       this.painted?.resolve(undefined)
     } catch (error) {
       this.painted?.reject(error as Error)
     }
   }
 
+  private async paintScreen(): Promise<void> {
+    this.phase = 'painting'
+    this.dropped = 0
+    const screen = await this.readScreen()
+    this.paintedText = screen
+    // RIS first: a repaint must not land on top of the old screen.
+    this.on.output('\x1bc' + screen)
+    this.phase = 'live'
+    if (this.dropped > 0) {
+      this.verify = { timer: undefined, deadline: Date.now() + VERIFY_MAX_WAIT_MS, rounds: VERIFY_ROUNDS }
+      this.armVerify(true)
+    }
+  }
+
   /**
    * Output dropped during the paint may have been newer than the painted
    * screen, which leaves a diff-based program (Claude's TUI repaints only the
-   * cells that changed) drawing on top of stale cells for good. The size can't
-   * be nudged to make it redraw, since a Rex app owning the block would re-lay
-   * out. Instead, once the stream has been quiet, read the screen again and
+   * cells that changed) drawing on top of stale cells for good. Nudging the
+   * size to make it redraw would make a Rex app showing the block shake.
+   * Instead, once the stream has been quiet, read the screen again and
    * repaint if it differs from the last full paint. Any output since that paint
    * changed the screen, so a difference means the terminal may be out of step.
    */
@@ -463,14 +493,12 @@ export function closeRexTerminals(): void {
 export class RexTerminal implements vscode.Pseudoterminal {
   private writeEmitter = new vscode.EventEmitter<string>()
   private closeEmitter = new vscode.EventEmitter<number | void>()
-  private dimsEmitter = new vscode.EventEmitter<vscode.TerminalDimensions | undefined>()
   readonly onDidWrite = this.writeEmitter.event
   readonly onDidClose = this.closeEmitter.event
-  readonly onDidOverrideDimensions = this.dimsEmitter.event
 
   private link: Link | undefined
   private dims: Size | undefined
-  private overridden = false
+  private resizeTimer: ReturnType<typeof setTimeout> | undefined
   private outbox = ''
   private writing = false
   private closed = false
@@ -487,6 +515,7 @@ export class RexTerminal implements vscode.Pseudoterminal {
   close(): void {
     openTerminals.delete(this)
     this.closed = true
+    clearTimeout(this.resizeTimer)
     this.link?.close()
     this.link = undefined
   }
@@ -500,13 +529,33 @@ export class RexTerminal implements vscode.Pseudoterminal {
     void this.flush()
   }
 
+  /** VS Code calls this repeatedly while a panel animates or a window drags; only the settled size goes out. */
   setDimensions(dims: vscode.TerminalDimensions): void {
-    if (this.overridden) {
+    this.dims = dims
+    clearTimeout(this.resizeTimer)
+    this.resizeTimer = setTimeout(() => {
+      const link = this.link
+      if (link?.ready && link.ownsBlock()) {
+        void this.fit(link)
+      }
+    }, RESIZE_DEBOUNCE_MS)
+  }
+
+  /**
+   * Size the block to the terminal and, if that changed its size, repaint:
+   * what the terminal shows was drawn at the old width.
+   */
+  private async fit(link: Link): Promise<void> {
+    if (!this.dims) {
       return
     }
-    this.dims = dims
-    if (this.link?.ownsBlock()) {
-      void this.link.resize(dims).catch(() => undefined)
+    clearTimeout(this.resizeTimer)
+    try {
+      if (await link.resize(this.dims)) {
+        await link.repaint()
+      }
+    } catch {
+      // the link is failing and reconnects or ends on its own
     }
   }
 
@@ -522,35 +571,18 @@ export class RexTerminal implements vscode.Pseudoterminal {
           this.writeEmitter.fire(text)
         }
       },
-      size: () => this.followSize(link),
+      ownerChanged: () => {
+        if (this.link === link && link.ready && link.ownsBlock()) {
+          void this.fit(link)
+        }
+      },
       exited: () => this.end(),
       lost: (error) => this.lost(link, error),
     })
     this.link = link
-    await link.start()
-  }
-
-  /**
-   * While another client owns the block, the program runs at that client's
-   * size; pin VS Code's terminal to it so the screen isn't drawn at the wrong width.
-   * When nobody else owns it, size it to the panel: no app view exists to re-lay out.
-   */
-  private followSize(link: Link): void {
-    if (this.link !== link) {
-      return
-    }
-    if (!link.ownsBlock() && link.rexSize) {
-      this.overridden = true
-      this.dimsEmitter.fire(link.rexSize)
-    } else if (link.ownsBlock()) {
-      if (this.overridden) {
-        this.overridden = false
-        this.dimsEmitter.fire(undefined)
-      }
-      if (this.dims) {
-        void link.resize(this.dims).catch(() => undefined)
-      }
-    }
+    await link.start(this.dims)
+    // setDimensions calls that landed mid-attach were skipped.
+    await this.fit(link)
   }
 
   private async flush(): Promise<void> {
@@ -561,6 +593,17 @@ export class RexTerminal implements vscode.Pseudoterminal {
     // rex runs block methods concurrently, so each write waits for the one
     // before it to keep keystrokes in order.
     while (this.outbox && this.link) {
+      const link = this.link
+      // Typing here takes the block back from a Rex app before the keys land,
+      // so the program reads them at VS Code's width.
+      if (!link.ownsBlock()) {
+        try {
+          await link.take()
+          await this.fit(link)
+        } catch {
+          // the keys still go to the program
+        }
+      }
       const text = this.outbox
       this.outbox = ''
       try {

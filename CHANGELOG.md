@@ -2,6 +2,23 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.37] - 2026-12-03
+
+### Fixed
+
+- **The rex terminal in VS Code no longer draws at the wrong width.** Since 0.0.36 the terminal
+  followed the Rex app's window size by overriding VS Code's terminal size, but VS Code ignores
+  an override wherever it is larger than the panel and keeps one after it is cleared. With the app
+  at 112x63 and a smaller panel, the program drew 112 columns into a narrower terminal: lines
+  wrapped mid-word and redraws landed on the wrong rows. VS Code now takes the window when it
+  attaches and whenever you type in it, and sizes it to the panel, as in 0.0.34. The Rex app
+  shows the window letterboxed with a Take over badge while VS Code owns it. After taking the
+  window back at a new size, the terminal repaints from the window's screen.
+- **Resizing the panel resizes the rex window once.** Size changes are coalesced for 100ms and a
+  size equal to the window's current size is never sent. A panel animation or window drag used
+  to send one resize per step, each one a re-layout in the Rex app. The 0.0.35 width nudge stays
+  gone.
+
 ## [0.0.36] - 2026-12-03
 
 ### Changed

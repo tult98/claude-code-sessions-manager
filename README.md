@@ -42,9 +42,11 @@ Rex instead of tmux. Each workspace folder becomes a rex session named
 after the folder, and each Claude session is a window in it. Clicking a row or **+** creates
 the window if needed and attaches the VS Code terminal to it, as with tmux: you see its output
 and type into it there, and closing the terminal leaves the window running. The same window
-stays open in the Rex app. The Rex app keeps the window at its own size and the VS Code
-terminal follows it; VS Code never resizes or takes a window the app is showing. Only when no
-app is showing the window does VS Code size it to the terminal panel. It needs the `rex` CLI. Two
+stays open in the Rex app. VS Code sizes the window: attaching or typing in the VS Code
+terminal takes the window and fits it to the panel, so the program always draws at the
+terminal's width. While VS Code owns the window, the Rex app shows it letterboxed with a
+**Take over** button. If you take it over in the app, the VS Code terminal keeps its own size
+and shows the window at the wrong width until you type in it again. It needs the `rex` CLI. Two
 folders with the same name share one rex session. Sessions already running under tmux aren't
 migrated.
 
