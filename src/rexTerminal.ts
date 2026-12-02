@@ -37,6 +37,7 @@ const DATA_PROTOCOL = 'rex.data.terminal.v1'
 const STREAM_CLOSED_BLOCK = 4000
 const FORMAT_MAX_BYTES = 983_040
 const WRITE_CHUNK = 16_384
+const SETTLE_TIMEOUT_MS = 1_500
 const RECONNECT_DELAY_MS = 1_000
 const RECONNECT_ATTEMPTS = 30
 const APC_END = Buffer.from('\x1b\\')
@@ -87,9 +88,14 @@ class Link {
 
   private marker: Buffer | undefined
   private stream: Buffer = Buffer.alloc(0)
-  private phase: 'snapshot' | 'painting' | 'live' = 'snapshot'
+  private phase: 'snapshot' | 'painting' | 'live' | 'settling' = 'snapshot'
   private decoder = new StringDecoder('utf8')
   private painted: Pending | undefined
+  /** Output bytes that arrived while the paint was in flight and were thrown away. */
+  private dropped = 0
+  /** The size the block must come back to, and whether the nudge's smaller size was seen yet. */
+  private settleTarget: { size: Size; nudged: boolean } | undefined
+  private settleTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private socketPath: string,
@@ -160,6 +166,7 @@ class Link {
   /** Detach for good: a 1000 close ends the data stream and this rex client, releasing ownership. */
   close(): void {
     this.dead = true
+    clearTimeout(this.settleTimer)
     this.data?.close(1000)
     this.control.close(1000)
   }
@@ -245,8 +252,10 @@ class Link {
    * The stream opens with a binary Ghostty snapshot that only Ghostty-based
    * emulators can read, ended by rex's first `resize` message. We drop the
    * snapshot and paint the screen from `format` instead. Program output that
-   * arrives while that paint is in flight is dropped too: the painted screen
-   * already holds it, and replaying it would draw it twice.
+   * arrives while that paint is in flight is dropped too, since the painted
+   * screen may already hold it and replaying it would draw it twice. Nothing
+   * orders the `format` reply against the stream, so some of those bytes may
+   * not be in the painted screen; `settle` repairs that.
    */
   private onStream(chunk: Buffer): void {
     const marker = this.marker
@@ -276,7 +285,9 @@ class Link {
   }
 
   private emit(bytes: Buffer): void {
-    if (this.phase === 'live' && bytes.length) {
+    if (this.phase === 'painting') {
+      this.dropped += bytes.length
+    } else if (this.phase === 'live' && bytes.length) {
       this.on.output(this.decoder.write(bytes))
     }
   }
@@ -291,6 +302,7 @@ class Link {
     if (msg.type === 'resize' && msg.cols && msg.rows) {
       this.rexSize = { columns: msg.cols, rows: msg.rows }
       this.on.size()
+      this.onSettleMarker(this.rexSize)
       if (this.phase === 'snapshot') {
         this.phase = 'painting'
         void this.paint()
@@ -320,17 +332,61 @@ class Link {
       }
       // RIS first: a repaint after a reconnect must not land on top of the old screen.
       this.on.output('\x1bc' + screen)
-      this.phase = 'live'
       this.ready = true
+      if (this.dropped > 0 && this.ownsBlock() && this.rexSize) {
+        void this.settle(this.rexSize)
+      } else {
+        this.phase = 'live'
+      }
       this.painted?.resolve(undefined)
     } catch (error) {
       this.painted?.reject(error as Error)
     }
   }
 
+  /**
+   * Output dropped during the paint may have been newer than the painted
+   * screen, which leaves a diff-based program (Claude's TUI repaints only the
+   * cells that changed) drawing on top of stale cells for good. Nudge the size
+   * and put it back: the program redraws at each size, and the stream's own
+   * `resize` messages mark where its output is ordered after the paint. Output
+   * is applied from the marker for the original size onward.
+   */
+  private async settle(size: Size): Promise<void> {
+    this.phase = 'settling'
+    this.settleTarget = { size, nudged: false }
+    this.settleTimer = setTimeout(() => this.endSettle(), SETTLE_TIMEOUT_MS)
+    try {
+      const nudge = size.columns > 1 ? { columns: size.columns - 1, rows: size.rows } : { columns: size.columns, rows: size.rows - 1 }
+      await this.resize(nudge)
+      await this.resize(size)
+    } catch {
+      this.endSettle()
+    }
+  }
+
+  private onSettleMarker(size: Size): void {
+    const target = this.settleTarget
+    if (!target) {
+      return
+    }
+    if (size.columns !== target.size.columns || size.rows !== target.size.rows) {
+      target.nudged = true
+    } else if (target.nudged) {
+      this.endSettle()
+    }
+  }
+
+  private endSettle(): void {
+    clearTimeout(this.settleTimer)
+    this.settleTarget = undefined
+    this.phase = 'live'
+  }
+
   private fail(error: LinkError): void {
     const wasDead = this.dead
     this.dead = true
+    clearTimeout(this.settleTimer)
     this.welcome?.reject(error)
     this.painted?.reject(error)
     for (const waiter of this.pending.values()) {

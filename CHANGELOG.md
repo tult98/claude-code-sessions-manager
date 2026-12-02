@@ -2,6 +2,17 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.35] - 2026-12-03
+
+### Fixed
+
+- **A rex terminal no longer opens with a garbled bottom of the screen.** Output that arrived
+  while the first paint was in flight was thrown away, and part of it was newer than the painted
+  screen. Programs that redraw only the cells that changed, like Claude's TUI, then drew the
+  divider and status line on top of stale cells. When output was dropped during the paint, the
+  terminal now nudges the window's width by one column and back, so the program redraws fully,
+  and applies output again from the restored size onward.
+
 ## [0.0.34] - 2026-12-03
 
 ### Changed
