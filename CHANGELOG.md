@@ -2,6 +2,14 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.33] - 2026-12-03
+
+### Fixed
+
+- **Rex mode could not find the `rex` CLI.** The Rex app only puts it on PATH inside its own
+  terminals, so VS Code fell back to plain terminals silently. The extension now looks in the
+  app's install folder and warns when `rex` is missing.
+
 ## [0.0.32] - 2026-12-02
 
 ### Changed

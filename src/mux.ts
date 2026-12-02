@@ -72,6 +72,11 @@ export async function initMux(context: vscode.ExtensionContext): Promise<void> {
   const mode = configured()
   if (mode === 'rex') {
     initRex()
+    if (!rexReady()) {
+      void vscode.window.showWarningMessage(
+        'Claude Code Sessions Manager could not find the rex CLI; using one terminal per session.',
+      )
+    }
   } else if (mode === 'auto') {
     initTmux(context)
   }

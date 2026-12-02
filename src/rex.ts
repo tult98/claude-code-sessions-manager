@@ -59,6 +59,20 @@ export function initRex(): void {
     return
   }
   const found = findExecutable('rex', [
+    // The Rex app only puts this on PATH inside its own terminals.
+    path.join(
+      os.homedir(),
+      'Library',
+      'Application Support',
+      'com.superlogical.rex',
+      'RexServer',
+      'Versions',
+      'Current',
+      'Rex Server.app',
+      'Contents',
+      'MacOS',
+      'rex',
+    ),
     '/opt/homebrew/bin/rex',
     '/usr/local/bin/rex',
     path.join(os.homedir(), '.local', 'bin', 'rex'),
