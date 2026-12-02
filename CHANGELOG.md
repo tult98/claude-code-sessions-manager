@@ -2,6 +2,18 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.34] - 2026-12-03
+
+### Changed
+
+- **Rex mode now opens a VS Code terminal attached to the session's rex window.** Output streams
+  in live, keys and pastes go to the window, and resizing the panel resizes the window, so you
+  can work with Claude without leaving VS Code. As with tmux, one terminal is open at a time and
+  closing it only detaches: the window and its `claude` keep running and stay visible in the Rex
+  app. When the Rex app takes the window over, the VS Code terminal follows the app's size until
+  you type in VS Code again. If the rex server restarts, the terminal reconnects for up to 30
+  seconds. The extension no longer switches the Rex app to the session on click.
+
 ## [0.0.33] - 2026-12-03
 
 ### Fixed
