@@ -6,12 +6,15 @@ import { findExecutable, loginShell, sq } from './shellEnv.js'
 import type { RexBlockRef } from './rexTerminal.js'
 
 /**
- * The rex backend: each open workspace folder is one rex session labelled with
- * the folder's basename, and each Claude session is one window inside it. The
- * VS Code terminal attaches to the window's block (see rexTerminal.ts), and the
- * same window stays visible in the Rex app.
+ * The rex backend: every Claude session is one window in a single dedicated rex
+ * session (`heroCode.rexSessionName`), labelled with its project folder's
+ * basename. The VS Code terminal attaches to the window's block (see
+ * rexTerminal.ts), and the same window stays visible in the Rex app, where the
+ * whole session can be collapsed out of the way.
  *
- * Two folders with the same basename share one rex session.
+ * Versions up to 0.0.37 made one rex session per project folder, named after the
+ * folder. Those windows are still found, read-only, so sessions running in them
+ * keep their status and can be attached; new windows never go there.
  */
 
 export interface RexTarget {
@@ -28,10 +31,21 @@ export interface RexSession {
 
 const UUID_RE = /\[([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\]/
 
+/** `Claude (<folder>) [<uuid>]`, the label of a window in the dedicated session. */
+const PROJECT_RE = /^Claude \((.*)\) \[[0-9a-fA-F-]{36}\]$/
+
 const CALL_TIMEOUT_MS = 5_000
 
+const DEFAULT_SESSION_NAME = 'VS Code'
+
+/** The dedicated rex session's label, read live. */
+export function rexSessionName(): string {
+  const name = vscode.workspace.getConfiguration('heroCode').get<string>('rexSessionName', DEFAULT_SESSION_NAME)
+  return name?.trim() || DEFAULT_SESSION_NAME
+}
+
 export function rexTarget(sessionId: string, cwd: string): RexTarget {
-  return { session: path.basename(cwd), window: `Claude [${sessionId}]` }
+  return { session: rexSessionName(), window: `Claude (${path.basename(cwd)}) [${sessionId}]` }
 }
 
 /** The Claude session id carried by a window label, if it is one of ours. */
@@ -138,10 +152,29 @@ function inspect(session: string): InspectedSession | undefined {
   return json<InspectedSession>(['session', 'inspect', session])
 }
 
-/** Distinct session labels of the open workspace folders. */
+/** Distinct basenames of the open workspace folders. */
 function projectLabels(): string[] {
   const folders = vscode.workspace.workspaceFolders ?? []
   return [...new Set(folders.map((f) => path.basename(f.uri.fsPath)))]
+}
+
+/** The dedicated session first, then the per-folder sessions of 0.0.37 and earlier. */
+function sessionLabels(): string[] {
+  const dedicated = rexSessionName()
+  return [dedicated, ...projectLabels().filter((l) => l !== dedicated)]
+}
+
+/**
+ * Whether a window belongs to one of this VS Code window's folders. The dedicated
+ * session is shared by every VS Code window, and listing another window's
+ * sessions would let this one's activation reaper close them.
+ */
+function isOurProject(label: string, sessionLabel: string, projects: Set<string>): boolean {
+  if (sessionLabel !== rexSessionName()) {
+    return true
+  }
+  const project = PROJECT_RE.exec(label)?.[1]
+  return project !== undefined && projects.has(project)
 }
 
 function foregroundCommand(session: string, window: InspectedWindow): string {
@@ -164,11 +197,12 @@ function foregroundCommand(session: string, window: InspectedWindow): string {
  */
 export function rexSessions(): Map<string, RexSession> {
   const result = new Map<string, RexSession>()
-  for (const label of projectLabels()) {
+  const projects = new Set(projectLabels())
+  for (const label of sessionLabels()) {
     const session = inspect(label)
     for (const window of session?.windows ?? []) {
       const id = sessionIdFromWindow(window.label)
-      if (id) {
+      if (id && !result.has(id) && isOurProject(window.label, label, projects)) {
         result.set(id, {
           attached: window.window_id === session?.active_window_id,
           command: foregroundCommand(label, window),
@@ -185,7 +219,7 @@ interface Found {
 }
 
 function find(sessionId: string): Found | undefined {
-  for (const label of projectLabels()) {
+  for (const label of sessionLabels()) {
     const session = inspect(label)
     const window = session?.windows?.find((w) => sessionIdFromWindow(w.label) === sessionId)
     if (session && window) {
@@ -251,8 +285,25 @@ function focus(session: InspectedSession, windowId: string): void {
 }
 
 /**
+ * Mute the window's tab in every connected Rex app. Claude reports its status
+ * to rex (OSC 7501), and the app turns a finished turn into a desktop
+ * notification whose click opens the window in the app, competing with
+ * the VS Code terminal for it. The extension notifies on its own, so the app's
+ * notification is a duplicate. The mute is kept by each app, so an app that
+ * connects later still notifies for windows created before it connected.
+ */
+function mute(windowId: string): void {
+  const clients = json<{ clients?: { client_id: string; info?: { kind?: string } }[] }>(['client', 'ls'])
+  for (const client of clients?.clients ?? []) {
+    if (client.info?.kind === 'app') {
+      rex(['-C', client.client_id, 'do', 'client.tab.mute', 'muted=true', `window_id=${windowId}`])
+    }
+  }
+}
+
+/**
  * Ensure the session's window exists and is its rex session's active window. Creates the
- * project's rex session if needed, otherwise adds a window to it. Idempotent
+ * dedicated rex session if needed, otherwise adds a window to it. Idempotent
  * when the window already exists. Throws when rex cannot do it.
  */
 export function rexOpen(sessionId: string, cwd: string, claudeCmd: string): void {
@@ -274,6 +325,7 @@ export function rexOpen(sessionId: string, cwd: string, claudeCmd: string): void
   const session = inspect(target.session)
   const window = session?.windows?.find((w) => w.label === target.window)
   if (session && window) {
+    mute(window.window_id)
     focus(session, window.window_id)
   }
 }

@@ -38,17 +38,19 @@ loaded. Without tmux, each session gets its own integrated terminal. Resuming a 
 session runs `claude --resume` for you.
 
 **Rex mode.** Set `heroCode.terminalMultiplexer` to `rex` to host sessions in
-Rex instead of tmux. Each workspace folder becomes a rex session named
-after the folder, and each Claude session is a window in it. Clicking a row or **+** creates
-the window if needed and attaches the VS Code terminal to it, as with tmux: you see its output
-and type into it there, and closing the terminal leaves the window running. The same window
-stays open in the Rex app. VS Code sizes the window: attaching or typing in the VS Code
-terminal takes the window and fits it to the panel, so the program always draws at the
-terminal's width. While VS Code owns the window, the Rex app shows it letterboxed with a
-**Take over** button. If you take it over in the app, the VS Code terminal keeps its own size
-and shows the window at the wrong width until you type in it again. It needs the `rex` CLI. Two
-folders with the same name share one rex session. Sessions already running under tmux aren't
-migrated.
+Rex instead of tmux. Every Claude session is a window in one dedicated rex session, named
+`VS Code` by default (`heroCode.rexSessionName`), and each window is labelled
+`Claude (<folder>) [<session id>]`. Collapse that session in the Rex app to keep it out of the
+way. Clicking a row or **+** creates the window if needed and attaches the VS Code terminal to
+it, as with tmux: you see its output and type into it there, and closing the terminal leaves the
+window running. The same window stays open in the Rex app. VS Code sizes the window: attaching
+or typing in the VS Code terminal takes the window and fits it to the panel, so the program
+always draws at the terminal's width. While VS Code owns the window, the Rex app shows it
+letterboxed with a **Take over** button. If you take it over in the app, the VS Code terminal
+keeps its own size and shows the window at the wrong width until you type in it again. Each
+new window's tab is muted in the Rex app, so the app doesn't post its own "Done" notification
+on top of this extension's (unmute it from the tab's menu if you want both). It needs the `rex`
+CLI. Sessions already running under tmux aren't migrated.
 
 ![Switching between sessions in a single terminal](media/demo/switch.gif)
 
@@ -93,7 +95,8 @@ Requires VS Code 1.90 or later.
 
 | Setting                                  | Default               | Description                                                                         |
 | ---------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
-| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `rex` runs each project as a Rex session and each Claude session as a window in it, attached to the VS Code terminal and also visible in the Rex app; `off` uses one terminal per session. |
+| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `rex` runs each Claude session as a window in one dedicated Rex session, attached to the VS Code terminal and also visible in the Rex app; `off` uses one terminal per session. |
+| `heroCode.rexSessionName`                | `VS Code`             | In rex mode, the Rex session that holds every Claude session's window.              |
 | `heroCode.tmuxPath`                      | _(auto-detect)_       | Absolute path to `tmux`.                                                            |
 | `heroCode.notifications.enabled`         | `true`                | Master switch for notifications.                                                    |
 | `heroCode.notifications.onNeedsInput`    | `true`                | Notify when a session waits on a permission prompt or question.                     |

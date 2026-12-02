@@ -2,6 +2,32 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.38] - 2026-12-03
+
+### Changed
+
+- **Rex mode keeps every Claude window in one dedicated rex session.** Windows used to go into
+  one rex session per project folder. They now all go into a single session named `VS Code`,
+  set by the new `heroCode.rexSessionName` setting, so you can collapse it in the Rex app and
+  ignore it. Each window is labelled `Claude (<folder>) [<session id>]`, so the tab still shows
+  its project, and it still starts in the project folder. The session is created on the first
+  open and removed when its last window closes. A VS Code window only lists, and at activation
+  only cleans up, the windows of its own folders, so it never closes another VS Code window's
+  sessions. Windows created by 0.0.37 and earlier stay in their old per-folder sessions. They
+  still show their status and can be opened from the sidebar while that folder is open, but no
+  new window is created there. Close them in the Rex app once their Claude session is done.
+
+### Fixed
+
+- **The Rex app no longer posts its own notification for these sessions.** Claude Code reports
+  its status to the terminal it runs in, and the Rex app turned every finished turn into a
+  "claude-code - Done" banner. Clicking it opened the window in the Rex app, where it fought the
+  VS Code terminal for the window and shook. Each window the extension creates is now muted in
+  every connected Rex app (the app's Mute Tab), so only this extension's notification remains,
+  and clicking it brings VS Code forward. Windows created by 0.0.37 and earlier keep notifying
+  until you mute their tab in the Rex app. A Rex app that connects after a window was created
+  does not know about the mute.
+
 ## [0.0.37] - 2026-12-03
 
 ### Fixed

@@ -2,7 +2,7 @@
   "name": "hero-code",
   "displayName": "Claude Code Sessions Manager",
   "description": "See every Claude Code session at a glance: live Working / Waiting / Idle status, instant switching in one terminal, and a ping when a session needs you.",
-  "version": "0.0.37",
+  "version": "0.0.38",
   "publisher": "tule",
   "icon": "media/icon.png",
   "license": "MIT",
@@ -44,11 +44,16 @@
           ],
           "enumDescriptions": [
             "Run each session in a background tmux session so a single terminal can switch between them instantly and the session you switch away from keeps working (default). Falls back to one terminal per session when tmux is unavailable.",
-            "Run each project as a Rex session and each Claude session as a window in it. The VS Code terminal attaches to the window, which also stays open in the Rex app. Requires the `rex` CLI.",
+            "Run each Claude session as a window in one dedicated Rex session (see `heroCode.rexSessionName`). The VS Code terminal attaches to the window, which also stays open in the Rex app. Requires the `rex` CLI.",
             "Open one integrated terminal per session."
           ],
           "default": "auto",
           "description": "How sessions are hosted in the terminal. With `auto`, sessions run under a private tmux server (your own tmux configuration is not loaded) and at most one terminal is open at a time; note that selecting text inside those terminals requires holding Shift."
+        },
+        "heroCode.rexSessionName": {
+          "type": "string",
+          "default": "VS Code",
+          "description": "With `heroCode.terminalMultiplexer` set to `rex`, the name of the Rex session that holds every Claude session's window. Each window is labelled with its project folder. Collapse this session in the Rex app to keep it out of the way. Windows already open stay in the session they were created in."
         },
         "heroCode.tmuxPath": {
           "type": "string",
