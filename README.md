@@ -39,10 +39,13 @@ session runs `claude --resume` for you.
 
 **Rex mode.** Set `heroCode.terminalMultiplexer` to `rex` to host sessions in
 Rex instead of tmux. Each workspace folder becomes a rex session named
-after the folder, and each Claude session is a window in it. No VS Code terminal opens:
-clicking a row or **+** creates or focuses the window and brings it up in the Rex app, where
-you view and type into it. It needs the `rex` CLI. Two folders with the same name share one
-rex session. Sessions already running under tmux aren't migrated.
+after the folder, and each Claude session is a window in it. Clicking a row or **+** creates
+the window if needed and attaches the VS Code terminal to it, as with tmux: you see its output
+and type into it there, and closing the terminal leaves the window running. The same window
+stays open in the Rex app. While the Rex app owns a window, the VS Code terminal keeps the
+app's size; typing in VS Code hands the size back to VS Code. It needs the `rex` CLI. Two
+folders with the same name share one rex session. Sessions already running under tmux aren't
+migrated.
 
 ![Switching between sessions in a single terminal](media/demo/switch.gif)
 
@@ -87,7 +90,7 @@ Requires VS Code 1.90 or later.
 
 | Setting                                  | Default               | Description                                                                         |
 | ---------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
-| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `rex` runs each project as a Rex session and each Claude session as a window in it, viewed in the Rex app; `off` uses one terminal per session. |
+| `heroCode.terminalMultiplexer`           | `auto`                | `auto` hosts sessions in a private tmux server; `rex` runs each project as a Rex session and each Claude session as a window in it, attached to the VS Code terminal and also visible in the Rex app; `off` uses one terminal per session. |
 | `heroCode.tmuxPath`                      | _(auto-detect)_       | Absolute path to `tmux`.                                                            |
 | `heroCode.notifications.enabled`         | `true`                | Master switch for notifications.                                                    |
 | `heroCode.notifications.onNeedsInput`    | `true`                | Notify when a session waits on a permission prompt or question.                     |

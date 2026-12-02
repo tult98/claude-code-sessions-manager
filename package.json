@@ -44,7 +44,7 @@
           ],
           "enumDescriptions": [
             "Run each session in a background tmux session so a single terminal can switch between them instantly and the session you switch away from keeps working (default). Falls back to one terminal per session when tmux is unavailable.",
-            "Run each project as a Rex session and each Claude session as a window in it. There is no VS Code terminal: you view the sessions in the Rex app. Requires the `rex` CLI.",
+            "Run each project as a Rex session and each Claude session as a window in it. The VS Code terminal attaches to the window, which also stays open in the Rex app. Requires the `rex` CLI.",
             "Open one integrated terminal per session."
           ],
           "default": "auto",

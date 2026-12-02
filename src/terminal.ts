@@ -6,17 +6,14 @@ import { encodeProjectPath } from './transcript.js'
 import {
   disableMux,
   hasSession,
-  hostsTerminals,
   initMux,
   killSession,
   launchSpec,
   listSessions,
   muxReady,
-  openExternal,
-  revealExternal,
   sendKeys,
 } from './mux.js'
-import type { MuxSession } from './mux.js'
+import type { LaunchSpec, MuxSession } from './mux.js'
 
 /**
  * Sessions are hosted one of three ways.
@@ -27,9 +24,9 @@ import type { MuxSession } from './mux.js'
  * client and creates another while every `claude` keeps running in the
  * background — the session you leave is still working when you come back.
  *
- * The rex strategy (`heroCode.terminalMultiplexer: "rex"`) opens no VS Code terminal
- * at all: each session is a window in a rex session and the user views it in the Rex
- * app.
+ * The rex strategy (`heroCode.terminalMultiplexer: "rex"`) works the same way, with
+ * each session a window in a rex session and the terminal a pseudoterminal attached
+ * to that window's block. The window is also visible in the Rex app.
  *
  * The legacy strategy (no tmux, or `heroCode.terminalMultiplexer: "off"`) is the
  * original one terminal per session, kept alive forever.
@@ -255,14 +252,26 @@ function dockPanelRight(): void {
 }
 
 /**
- * Open (or reveal) the single tmux terminal for `sessionId`, running `claudeCmd`
- * if the tmux session doesn't exist yet. Disposing the previous attach terminal
- * only SIGHUPs its tmux client — that session's `claude` carries on.
+ * Open (or reveal) the single hosted terminal for `sessionId`, starting `claudeCmd`
+ * if the backend's session doesn't exist yet. Disposing the previous terminal only
+ * detaches it; that session's `claude` carries on. Returns false when the backend
+ * failed, after demoting the rest of the window to per-session terminals.
  */
-function attachHostedTerminal(sessionId: string, name: string, cwd: string, claudeCmd: string): void {
+function attachHostedTerminal(sessionId: string, name: string, cwd: string, claudeCmd: string): boolean {
   if (attached?.id === sessionId) {
     attached.terminal.show()
-    return
+    return true
+  }
+
+  let spec: LaunchSpec
+  try {
+    spec = launchSpec(sessionId, cwd, claudeCmd)
+  } catch {
+    disableMux()
+    void vscode.window.showWarningMessage(
+      'Claude Code Sessions Manager could not reach rex; falling back to one terminal per session.',
+    )
+    return false
   }
 
   dockPanelRight()
@@ -271,41 +280,19 @@ function attachHostedTerminal(sessionId: string, name: string, cwd: string, clau
   stale.get(sessionId)?.dispose()
   stale.delete(sessionId)
 
-  const spec = launchSpec(sessionId, cwd, claudeCmd)
   const terminal = vscode.window.createTerminal({
     name,
-    shellPath: spec.shellPath,
-    shellArgs: spec.shellArgs,
-    env: spec.env,
+    ...spec,
     location: vscode.TerminalLocation.Panel,
-    // tmux already persists what matters (the `claude` process), so VS Code's
-    // own persistence would only contribute zombies: after an app restart it
-    // revives the terminal's buffer with a dead process behind it.
+    // The backend already persists what matters (the `claude` process), so VS
+    // Code's own persistence would only contribute zombies: after an app restart
+    // it revives the terminal's buffer with a dead process behind it.
     isTransient: true,
   })
   attached = { id: sessionId, terminal }
   starting.set(sessionId, Date.now())
   sessionCache = undefined
   terminal.show()
-}
-
-/**
- * Create or focus the session's rex window. A rex failure demotes the rest of the
- * window to per-session terminals, so the caller falls through to the legacy path
- * when this returns false.
- */
-function openInRex(sessionId: string, cwd: string, claudeCmd: string): boolean {
-  try {
-    openExternal(sessionId, cwd, claudeCmd)
-  } catch {
-    disableMux()
-    void vscode.window.showWarningMessage(
-      'Claude Code Sessions Manager could not reach rex; falling back to one terminal per session.',
-    )
-    return false
-  }
-  starting.set(sessionId, Date.now())
-  sessionCache = undefined
   return true
 }
 
@@ -337,19 +324,8 @@ export function openSessionTerminal(sessionId: string, title?: string, resumeId?
   const target = resumeId || sessionId
   const name = formatName(title || `Claude ${sessionId.slice(0, 8)}`, sessionId)
 
-  if (muxReady() && !hostsTerminals()) {
-    const cwd = findSessionCwd(target) ?? (hasSession(sessionId) ? os.homedir() : undefined)
-    if (cwd === undefined) {
-      void vscode.window.showWarningMessage(
-        `Could not locate the workspace folder for this session, so it can't be resumed.`,
-      )
-      return
-    }
-    if (openInRex(sessionId, cwd, `claude --resume ${target}`)) {
-      return
-    }
-  } else if (muxReady()) {
-    // An existing tmux session ignores cwd and the command, so an unresolvable
+  if (muxReady()) {
+    // An existing hosted session ignores cwd and the command, so an unresolvable
     // workspace folder only blocks the case where we'd actually be creating one.
     const cwd = findSessionCwd(target) ?? (hasSession(sessionId) ? os.homedir() : undefined)
     if (cwd === undefined) {
@@ -358,8 +334,9 @@ export function openSessionTerminal(sessionId: string, title?: string, resumeId?
       )
       return
     }
-    attachHostedTerminal(sessionId, name, cwd, `claude --resume ${target}`)
-    return
+    if (attachHostedTerminal(sessionId, name, cwd, `claude --resume ${target}`)) {
+      return
+    }
   }
 
   const cwd = findSessionCwd(target)
@@ -393,12 +370,7 @@ export function openNewSessionTerminal(cwd: string, sessionId: string): void {
 
   const name = formatName(`Claude (${path.basename(cwd)})`, sessionId)
 
-  if (muxReady() && !hostsTerminals()) {
-    if (openInRex(sessionId, cwd, `claude --session-id ${sessionId}`)) {
-      return
-    }
-  } else if (muxReady()) {
-    attachHostedTerminal(sessionId, name, cwd, `claude --session-id ${sessionId}`)
+  if (muxReady() && attachHostedTerminal(sessionId, name, cwd, `claude --session-id ${sessionId}`)) {
     return
   }
 
@@ -495,9 +467,7 @@ export function mentionInSessionTerminal(sessionId: string, text: string): boole
   if (!sendKeys(sessionId, text)) {
     return false
   }
-  if (!hostsTerminals()) {
-    revealExternal(sessionId)
-  } else if (attached?.id === sessionId) {
+  if (attached?.id === sessionId) {
     attached.terminal.show()
   } else {
     openSessionTerminal(sessionId)

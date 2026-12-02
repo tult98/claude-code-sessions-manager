@@ -3,11 +3,13 @@ import * as os from 'os'
 import * as path from 'path'
 import { execFileSync } from 'child_process'
 import { findExecutable, loginShell, sq } from './shellEnv.js'
+import type { RexBlockRef } from './rexTerminal.js'
 
 /**
  * The rex backend: each open workspace folder is one rex session labelled with
- * the folder's basename, and each Claude session is one window inside it. There
- * is no VS Code terminal; the user watches the windows in the Rex app.
+ * the folder's basename, and each Claude session is one window inside it. The
+ * VS Code terminal attaches to the window's block (see rexTerminal.ts), and the
+ * same window stays visible in the Rex app.
  *
  * Two folders with the same basename share one rex session.
  */
@@ -218,29 +220,23 @@ export function rexSendKeys(sessionId: string, text: string): boolean {
   return rex(['send', '-s', found.session.session_id, '-w', found.window.window_id, '--', text]) !== undefined
 }
 
-/** Make the window active and, best effort, bring it up in a connected Rex app. */
-function reveal(session: InspectedSession, windowId: string): void {
-  rex(['window', 'focus', '-s', session.session_id, windowId])
-  const clients = json<{ clients: { client_id: string; info?: { kind?: string } }[] }>(['client', 'ls'])
-  for (const client of clients?.clients ?? []) {
-    if (client.info?.kind === 'app') {
-      rex([
-        '-C', client.client_id,
-        'do', 'session.select',
-        `session_id=${session.session_id}`,
-        `window_id=${windowId}`,
-      ])
-    }
+/**
+ * The server's Unix socket, from `rex whoami`. Undefined while no server runs,
+ * or when the server listens on something other than a Unix socket.
+ */
+export function rexSocketPath(): string | undefined {
+  const endpoint = json<{ endpoint?: string }>(['whoami'])?.endpoint
+  if (!endpoint?.startsWith('unix://')) {
+    return undefined
   }
+  return decodeURIComponent(new URL(endpoint).pathname)
 }
 
-export function rexReveal(sessionId: string): boolean {
+/** The session's window and its terminal block, by id, for attaching to it. */
+export function rexBlock(sessionId: string): RexBlockRef | undefined {
   const found = find(sessionId)
-  if (!found) {
-    return false
-  }
-  reveal(found.session, found.window.window_id)
-  return true
+  const block = found?.window.focused_block_id ?? found?.window.layers?.[0]?.blocks?.[0]?.block_id
+  return found && block ? { session: found.session.session_id, block } : undefined
 }
 
 /** Runs claude through the login shell, leaving a shell behind when it exits. */
@@ -249,15 +245,20 @@ function launchArgv(claudeCmd: string): string[] {
   return [shell, '-lic', `${claudeCmd}; exec ${sq(shell)} -l`]
 }
 
+/** Make the window its session's active one, which also keeps the activation reaper off it. */
+function focus(session: InspectedSession, windowId: string): void {
+  rex(['window', 'focus', '-s', session.session_id, windowId])
+}
+
 /**
- * Ensure the session's window exists and is showing in rex. Creates the
+ * Ensure the session's window exists and is its rex session's active window. Creates the
  * project's rex session if needed, otherwise adds a window to it. Idempotent
  * when the window already exists. Throws when rex cannot do it.
  */
 export function rexOpen(sessionId: string, cwd: string, claudeCmd: string): void {
   const existing = find(sessionId)
   if (existing) {
-    reveal(existing.session, existing.window.window_id)
+    focus(existing.session, existing.window.window_id)
     return
   }
 
@@ -273,6 +274,6 @@ export function rexOpen(sessionId: string, cwd: string, claudeCmd: string): void
   const session = inspect(target.session)
   const window = session?.windows?.find((w) => w.label === target.window)
   if (session && window) {
-    reveal(session, window.window_id)
+    focus(session, window.window_id)
   }
 }

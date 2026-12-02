@@ -4,12 +4,14 @@ import {
   initRex,
   rexHasSession,
   rexKillSession,
+  rexBlock,
   rexOpen,
   rexReady,
-  rexReveal,
   rexSendKeys,
   rexSessions,
+  rexSocketPath,
 } from './rex.js'
+import { RexTerminal } from './rexTerminal.js'
 import {
   attachArgs,
   disableTmux,
@@ -28,7 +30,7 @@ import {
  *
  * - `auto`    — a private tmux server (the default),
  * - `rex`     - a rex session per project and a rex window per Claude session,
- *                viewed in the Rex app instead of a VS Code terminal,
+ *                which the VS Code terminal attaches to,
  * - `off`     — neither: one plain integrated terminal per session.
  *
  * The setting is read live, so switching needs no reload. Sessions already
@@ -42,11 +44,10 @@ export interface MuxSession {
   command: string
 }
 
-export interface LaunchSpec {
-  shellPath: string | undefined
-  shellArgs: string[]
-  env: Record<string, string | null>
-}
+/** How the VS Code terminal attaches: a tmux client process, or a pseudoterminal streaming from rex. */
+export type LaunchSpec =
+  | { shellPath: string | undefined; shellArgs: string[]; env: Record<string, string | null> }
+  | { pty: RexTerminal }
 
 type Backend = 'tmux' | 'rex'
 
@@ -136,22 +137,14 @@ export function sendKeys(sessionId: string, text: string): boolean {
   }
 }
 
-/** Whether the active backend runs in VS Code terminals (tmux) rather than an external UI (rex). */
-export function hostsTerminals(): boolean {
-  return active() === 'tmux'
-}
-
-/** Show a session in the backend's own UI, creating it first if needed. Throws on failure. */
-export function openExternal(sessionId: string, cwd: string, claudeCmd: string): void {
-  rexOpen(sessionId, cwd, claudeCmd)
-}
-
-/** Bring an existing session to the front of the backend's own UI. */
-export function revealExternal(sessionId: string): boolean {
-  return rexReveal(sessionId)
-}
-
-/** How the VS Code terminal should attach to (or create) the session. */
+/**
+ * How the VS Code terminal should attach to (or create) the session. Under rex
+ * this first creates the session's window. Throws when rex cannot.
+ */
 export function launchSpec(sessionId: string, cwd: string, claudeCmd: string): LaunchSpec {
+  if (active() === 'rex') {
+    rexOpen(sessionId, cwd, claudeCmd)
+    return { pty: new RexTerminal({ socketPath: rexSocketPath, resolve: () => rexBlock(sessionId) }) }
+  }
   return { shellPath: tmuxBinary(), shellArgs: attachArgs(sessionId, cwd, claudeCmd), env: terminalEnv() }
 }
