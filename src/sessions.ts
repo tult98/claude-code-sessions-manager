@@ -23,6 +23,8 @@ interface LiveSession {
   updatedAt: number
   /** Claude's own derived session name, when the registry recorded one. */
   name?: string
+  startedAt?: number
+  version?: string
   /**
    * Every live id seen across *all* alive processes that share this launch id.
    * When two terminals resume the same session, one may diverge to a new live id
@@ -195,7 +197,15 @@ function getLiveSessions(chain: ClearChain): Map<string, LiveSession> {
       chain[liveId] = launchId
     }
     const updatedAt = entry.statusUpdatedAt ?? entry.updatedAt ?? entry.startedAt ?? 0
-    const candidate = { liveId, status: entry.status, pid: entry.pid, updatedAt, name: entry.name }
+    const candidate = {
+      liveId,
+      status: entry.status,
+      pid: entry.pid,
+      updatedAt,
+      name: entry.name,
+      startedAt: entry.startedAt,
+      version: entry.version,
+    }
 
     // Several alive processes can share one launch id — e.g. two terminals both
     // `--resume <id>`, where the second diverges to a fresh live id. The registry
@@ -394,6 +404,8 @@ function scanFolder(
       running: true,
       liveUpdatedAt: info.updatedAt,
       liveStatus: info.status,
+      liveStartedAt: info.startedAt,
+      liveVersion: info.version,
       status: deriveStatus(info, liveCached.data),
       ...liveCached.data,
       // A just-`/clear`ed conversation has written nothing but the `/clear`
@@ -474,6 +486,8 @@ function scanFolder(
       running: !!info,
       liveUpdatedAt: info?.updatedAt,
       liveStatus: info?.status,
+      liveStartedAt: info?.startedAt,
+      liveVersion: info?.version,
       status: deriveStatus(info, data),
       ...data,
       title: data.title ?? NEW_SESSION_TITLE,

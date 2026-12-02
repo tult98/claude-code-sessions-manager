@@ -64,6 +64,11 @@ function active(): Backend | undefined {
   return mode === 'auto' && tmuxReady() ? 'tmux' : undefined
 }
 
+/** Whether sessions are hosted in rex windows right now. */
+export function rexActive(): boolean {
+  return active() === 'rex'
+}
+
 export function muxReady(): boolean {
   return active() !== undefined
 }

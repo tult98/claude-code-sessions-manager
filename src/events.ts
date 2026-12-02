@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import type { SessionItem, Status } from './types.js'
+import { baseStatus } from './types.js'
 import type { MonitorSnapshot } from './monitor.js'
 
 export type SessionEventKind = 'waiting' | 'finished' | 'error'
@@ -57,8 +58,9 @@ export class TransitionDetector {
       for (const s of group.sessions) {
         seen.add(s.id)
         const prev = this.prev.get(s.id)
+        const status = baseStatus(s)
         const next: Prev = {
-          status: s.status,
+          status,
           turnCount: s.turnCount ?? 0,
           firedWaitingFor: prev?.firedWaitingFor,
           usesTurnMarker: (prev?.usesTurnMarker ?? false) || (s.turnCount ?? 0) > 0,
@@ -74,7 +76,7 @@ export class TransitionDetector {
         }
 
         // --- needs input -------------------------------------------------
-        if (s.status === 'waiting') {
+        if (status === 'waiting') {
           const key = s.pendingToolId ?? 'waiting'
           const isQuestion = s.pendingToolName === 'AskUserQuestion'
           // In a self-approving mode Claude answers its own permission prompts,
@@ -108,7 +110,7 @@ export class TransitionDetector {
           // mid-tool.
           !next.usesTurnMarker &&
           prev.status === 'working' &&
-          s.status === 'ready' &&
+          status === 'ready' &&
           // A staleness downgrade is a latch clearing, not a turn ending.
           !snap.staleDowngraded.has(s.id) &&
           s.stopReason !== 'tool_use'
@@ -119,7 +121,7 @@ export class TransitionDetector {
         // --- error --------------------------------------------------------
         // Rising edge only. `errored` reflects the last assistant turn and
         // clears itself on the next good one, so this can't repeat in place.
-        if (s.status === 'error' && prev.status !== 'error') {
+        if (status === 'error' && prev.status !== 'error') {
           events.push(toEvent('error', s, group.name, s.activity))
         }
 

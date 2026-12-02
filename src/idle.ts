@@ -1,6 +1,7 @@
 import * as vscode from 'vscode'
 import { execFileSync } from 'child_process'
 import type { SessionMonitor } from './monitor.js'
+import { baseStatus } from './types.js'
 import { hasSessionTerminal, isSessionOnScreen, killSessionProcess } from './terminal.js'
 
 const CHECK_MS = 60_000
@@ -47,7 +48,7 @@ export class IdleSessionStopper implements vscode.Disposable {
     const candidates = new Map<string, number>()
     for (const s of snap.groups.flatMap((g) => g.sessions)) {
       if (
-        s.status === 'ready' &&
+        baseStatus(s) === 'ready' &&
         s.running &&
         s.pid !== undefined &&
         // A latched 'working' cleared by the staleness guard may still be busy.

@@ -76,6 +76,12 @@ export interface SessionItem extends ParsedSession {
    */
   createdAt: number
   status: Status
+  /**
+   * The status from the transcript and Claude's registry, set only when a rex
+   * report replaced it in `status` (see rexStatus.ts). Read it through
+   * `baseStatus()` wherever a transition triggers an action.
+   */
+  baseStatus?: Status
   running: boolean
   /**
    * `statusUpdatedAt` of the live process backing this row. Claude stamps it
@@ -85,6 +91,10 @@ export interface SessionItem extends ParsedSession {
   liveUpdatedAt?: number
   /** Claude's raw registry status for the live process ('busy', 'idle', ...). */
   liveStatus?: string
+  /** When the live process started (ms), from the registry. */
+  liveStartedAt?: number
+  /** The live process's Claude version, from the registry. */
+  liveVersion?: string
   /**
    * The session id the process currently runs under, when it differs from the
    * display `id` after `/clear`. The row keeps the stable launch `id` for
@@ -149,6 +159,16 @@ export function compareSessions(a: SessionItem, b: SessionItem): number {
   return b.createdAt - a.createdAt || b.id.localeCompare(a.id)
 }
 
+/**
+ * The status notifications and the idle stopper act on. A rex report reaches
+ * the row a few hundred ms before the registry, and acting on both would
+ * announce one transition twice; the notifier's grace delay is longer than
+ * that lead anyway.
+ */
+export function baseStatus(s: SessionItem): Status {
+  return s.baseStatus ?? s.status
+}
+
 /** Sessions for a single workspace folder, rendered as one group. */
 export interface SessionGroup {
   name: string
@@ -198,6 +218,8 @@ export interface RawEntry {
   startedAt?: number
   updatedAt?: number
   statusUpdatedAt?: number
+  /** Registry only: the Claude version, which is also the process's name. */
+  version?: string
   message?: { content?: unknown; stop_reason?: string; role?: string }
   /**
    * True on a user-shaped entry Claude injected itself (a skill body, command

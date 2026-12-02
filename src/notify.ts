@@ -3,6 +3,7 @@ import { postBanner } from './banner.js'
 import type { SessionEvent, SessionEventKind } from './events.js'
 import type { MonitorSnapshot } from './monitor.js'
 import type { SessionItem } from './types.js'
+import { baseStatus } from './types.js'
 
 /**
  * How long an event is held before it is delivered. Two jobs:
@@ -134,7 +135,7 @@ export class Notifier implements vscode.Disposable {
       if (e.kind === 'waiting') {
         // Confirm the session is *still* parked on the same prompt. A transient
         // gap between tool calls has resolved itself by now.
-        if (row.status !== 'waiting' || (e.key && row.pendingToolId && row.pendingToolId !== e.key)) {
+        if (baseStatus(row) !== 'waiting' || (e.key && row.pendingToolId && row.pendingToolId !== e.key)) {
           continue
         }
         e.detail = row.activity

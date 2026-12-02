@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import type { SessionGroup, SessionItem, SessionMeta } from './types.js'
+import { baseStatus } from './types.js'
 import type { ClearChain } from './sessions.js'
 import { getSessionGroups, NEW_SESSION_TITLE } from './sessions.js'
 import type { ClaudeStateWatcher } from './watch.js'
@@ -7,6 +8,8 @@ import { watchClaudeState } from './watch.js'
 import { hasSessionTerminal } from './terminal.js'
 import type { SerialState } from './state.js'
 import { idleStopMinutes } from './idle.js'
+import type { RexStatusFeed } from './rexFeed.js'
+import { applyRexStatus } from './rexStatus.js'
 
 /** `globalState` key under which per-session user metadata is stored. */
 const META_KEY = 'hero-code.sessionMeta'
@@ -112,18 +115,34 @@ export class SessionMonitor implements vscode.Disposable {
    */
   private readonly pending = new Map<string, string>()
 
-  constructor(private readonly memento: SerialState) {
+  constructor(
+    private readonly memento: SerialState,
+    private readonly rex?: RexStatusFeed,
+  ) {
     // No visibility guard on any of these: the whole point is to keep deriving
     // state while nothing is on screen.
     this.watcher = watchClaudeState(() => this.onWatchEvent())
-    this.subs.push(vscode.workspace.onDidChangeWorkspaceFolders(() => this.refresh()))
+    this.subs.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        this.rex?.resync()
+        this.refresh()
+      }),
+    )
     this.subs.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('heroCode.notifications') || e.affectsConfiguration('heroCode.idleSessions')) {
           this.refresh()
         }
+        if (e.affectsConfiguration('heroCode.terminalMultiplexer') || e.affectsConfiguration('heroCode.rexSessionName')) {
+          this.rex?.ensure()
+          this.rex?.resync()
+        }
       }),
     )
+    if (rex) {
+      this.subs.push(rex.onDidChange(() => this.onRexChange()))
+      rex.ensure()
+    }
     this.arm(HIDDEN_POLL_MS)
   }
 
@@ -217,6 +236,7 @@ export class SessionMonitor implements vscode.Disposable {
     this.viewVisible = visible
     this.arm(visible ? VISIBLE_POLL_MS : HIDDEN_POLL_MS)
     if (visible) {
+      this.rex?.ensure()
       this.refresh()
     }
   }
@@ -234,7 +254,10 @@ export class SessionMonitor implements vscode.Disposable {
     if (!this.shouldScan()) {
       return
     }
-    const snap = this.compute()
+    this.emit(this.compute())
+  }
+
+  private emit(snap: MonitorSnapshot): void {
     const sig = signatureOf(snap.groups)
     if (sig === this.signature && this.last !== EMPTY_SNAPSHOT) {
       // Nothing a consumer could act on changed. The watcher fires several times
@@ -244,6 +267,23 @@ export class SessionMonitor implements vscode.Disposable {
     this.signature = sig
     this.last = snap
     this.changed.fire(snap)
+  }
+
+  /**
+   * A rex report changed: re-apply the reports to the last scan instead of
+   * scanning again. Claude reports on every tool call, and a scan spawns `ps`.
+   */
+  private onRexChange(): void {
+    const rex = this.rex
+    if (this.disposed || !rex || this.last === EMPTY_SNAPSHOT) {
+      return
+    }
+    const groups = this.last.groups.map((g) => ({
+      ...g,
+      sessions: g.sessions.map((s) => ({ ...s, status: baseStatus(s), baseStatus: undefined })),
+    }))
+    this.applyRex(rex, groups)
+    this.emit({ groups, staleDowngraded: this.last.staleDowngraded, at: Date.now() })
   }
 
   dispose(): void {
@@ -309,6 +349,7 @@ export class SessionMonitor implements vscode.Disposable {
     }
     this.timer = setInterval(() => {
       this.watcher?.retry()
+      this.rex?.ensure()
       this.refresh()
     }, period)
   }
@@ -382,7 +423,23 @@ export class SessionMonitor implements vscode.Disposable {
       }
     }
 
+    if (this.rex) {
+      this.applyRex(this.rex, groups)
+    }
+
     return { groups, staleDowngraded, at: now }
+  }
+
+  /**
+   * A rex-hosted row's status is Claude's report to rex; the scan's status
+   * stays underneath for the detector. See `applyRexStatus`.
+   */
+  private applyRex(rex: RexStatusFeed, groups: SessionGroup[]): void {
+    for (const group of groups) {
+      for (const session of group.sessions) {
+        applyRexStatus(session, rex.get(session.id))
+      }
+    }
   }
 }
 
@@ -411,7 +468,7 @@ function signatureOf(groups: SessionGroup[]): string {
     parts.push(g.path)
     for (const s of g.sessions) {
       parts.push(
-        `${s.id}${s.status}${s.title}${s.activity ?? ''}${s.turnCount ?? 0}${s.pendingToolId ?? ''}${s.customName ?? ''}${s.pinned ? 1 : 0}${s.gitBranch ?? ''}${s.liveId ?? ''}`,
+        `${s.id}${s.status}${s.baseStatus ?? ''}${s.title}${s.activity ?? ''}${s.turnCount ?? 0}${s.pendingToolId ?? ''}${s.customName ?? ''}${s.pinned ? 1 : 0}${s.gitBranch ?? ''}${s.liveId ?? ''}${s.pid ?? ''}`,
       )
     }
   }

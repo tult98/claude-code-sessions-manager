@@ -133,14 +133,14 @@ function json<T>(args: string[], autostart = false): T | undefined {
   }
 }
 
-interface InspectedWindow {
+export interface InspectedWindow {
   window_id: string
   label: string
   focused_block_id?: string
   layers?: { blocks?: { block_id: string }[] }[]
 }
 
-interface InspectedSession {
+export interface InspectedSession {
   session_id: string
   label: string
   active_window_id?: string
@@ -159,7 +159,7 @@ function projectLabels(): string[] {
 }
 
 /** The dedicated session first, then the per-folder sessions of 0.0.37 and earlier. */
-function sessionLabels(): string[] {
+export function sessionLabels(): string[] {
   const dedicated = rexSessionName()
   return [dedicated, ...projectLabels().filter((l) => l !== dedicated)]
 }
@@ -177,8 +177,26 @@ function isOurProject(label: string, sessionLabel: string, projects: Set<string>
   return project !== undefined && projects.has(project)
 }
 
+/** The window's terminal block, where Claude runs. */
+export function windowBlock(window: InspectedWindow): string | undefined {
+  return window.focused_block_id ?? window.layers?.[0]?.blocks?.[0]?.block_id
+}
+
+/** Our Claude windows in one rex session, by Claude session id, leaving out other VS Code windows' folders. */
+export function ourWindows(session: InspectedSession): Map<string, InspectedWindow> {
+  const projects = new Set(projectLabels())
+  const result = new Map<string, InspectedWindow>()
+  for (const window of session.windows ?? []) {
+    const id = sessionIdFromWindow(window.label)
+    if (id && !result.has(id) && isOurProject(window.label, session.label, projects)) {
+      result.set(id, window)
+    }
+  }
+  return result
+}
+
 function foregroundCommand(session: string, window: InspectedWindow): string {
-  const block = window.focused_block_id ?? window.layers?.[0]?.blocks?.[0]?.block_id
+  const block = windowBlock(window)
   if (!block) {
     return ''
   }
@@ -197,14 +215,15 @@ function foregroundCommand(session: string, window: InspectedWindow): string {
  */
 export function rexSessions(): Map<string, RexSession> {
   const result = new Map<string, RexSession>()
-  const projects = new Set(projectLabels())
   for (const label of sessionLabels()) {
     const session = inspect(label)
-    for (const window of session?.windows ?? []) {
-      const id = sessionIdFromWindow(window.label)
-      if (id && !result.has(id) && isOurProject(window.label, label, projects)) {
+    if (!session) {
+      continue
+    }
+    for (const [id, window] of ourWindows(session)) {
+      if (!result.has(id)) {
         result.set(id, {
-          attached: window.window_id === session?.active_window_id,
+          attached: window.window_id === session.active_window_id,
           command: foregroundCommand(label, window),
         })
       }
@@ -269,7 +288,7 @@ export function rexSocketPath(): string | undefined {
 /** The session's window and its terminal block, by id, for attaching to it. */
 export function rexBlock(sessionId: string): RexBlockRef | undefined {
   const found = find(sessionId)
-  const block = found?.window.focused_block_id ?? found?.window.layers?.[0]?.blocks?.[0]?.block_id
+  const block = found && windowBlock(found.window)
   return found && block ? { session: found.session.session_id, block } : undefined
 }
 

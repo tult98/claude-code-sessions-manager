@@ -8,6 +8,9 @@ import { initTerminals, mentionInSessionTerminal } from './terminal.js'
 import { SerialState } from './state.js'
 import { IdleSessionStopper } from './idle.js'
 import { closeRexTerminals } from './rexTerminal.js'
+import { RexStatusFeed } from './rexFeed.js'
+import { rexActive } from './mux.js'
+import { rexSocketPath } from './rex.js'
 
 /** Focuses the Claude Sessions sidebar — the way back from a native banner. */
 const REVEAL_SIDEBAR = 'workbench.view.extension.hero-code-sessions'
@@ -29,7 +32,8 @@ export function activate(context: vscode.ExtensionContext) {
   // The always-on session scan. It deliberately does not belong to the sidebar:
   // everything below only works because state keeps being derived while no view
   // is open, which is exactly when a notification is worth sending.
-  const monitor = new SessionMonitor(state)
+  const rexFeed = new RexStatusFeed(rexActive, rexSocketPath)
+  const monitor = new SessionMonitor(state, rexFeed)
 
   const provider = new SessionsViewProvider(context.extensionUri, monitor)
 
@@ -52,6 +56,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     monitor,
+    rexFeed,
     new IdleSessionStopper(monitor),
     notifier,
     indicator,

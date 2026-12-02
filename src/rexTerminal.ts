@@ -32,7 +32,7 @@ interface Pending {
   reject(error: Error): void
 }
 
-const API_REVISION = 24
+export const API_REVISION = 24
 const DATA_PROTOCOL = 'rex.data.terminal.v1'
 const STREAM_CLOSED_BLOCK = 4000
 const FORMAT_MAX_BYTES = 983_040

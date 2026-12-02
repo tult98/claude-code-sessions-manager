@@ -2,6 +2,24 @@
 
 All notable changes to the "Claude Code Sessions Manager" extension (formerly "Hero Code") will be documented in this file.
 
+## [0.0.39] - 2026-12-03
+
+### Changed
+
+- **In rex mode, a session's status is what Claude Code reports to rex.** Claude tells the
+  terminal it runs in what it is doing, and rex keeps that report per window and pushes every
+  change. The sidebar now shows it as is: working is Working, a permission prompt, a question
+  or the folder-trust dialog is Waiting for input, a finished turn is Ready, an API error is
+  Error, and a Claude that has not run a turn since it started or ran `/clear` is Idle (it used
+  to show Ready). Measured against Claude's registry and transcript, which the sidebar already
+  followed through file watching, rex has each change 0 to 550 ms earlier. A row falls back to
+  the registry and transcript when rex has no report for its window, when the rex server is
+  unreachable, when the report comes from another process than the one in Claude's registry
+  (by pid, version and start time), and for every tmux or plain-terminal session. The
+  extension keeps one connection to rex open for this and reads no status by spawning `rex`.
+  Notifications are unchanged: they still fire on the registry and transcript, once per
+  change, so a report and the registry agreeing a moment apart never announce a turn twice.
+
 ## [0.0.38] - 2026-12-03
 
 ### Changed

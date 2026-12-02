@@ -49,8 +49,14 @@ always draws at the terminal's width. While VS Code owns the window, the Rex app
 letterboxed with a **Take over** button. If you take it over in the app, the VS Code terminal
 keeps its own size and shows the window at the wrong width until you type in it again. Each
 new window's tab is muted in the Rex app, so the app doesn't post its own "Done" notification
-on top of this extension's (unmute it from the tab's menu if you want both). It needs the `rex`
-CLI. Sessions already running under tmux aren't migrated.
+on top of this extension's (unmute it from the tab's menu if you want both). In rex mode a
+session's status is the one Claude Code reports to its rex window, pushed by rex as it changes:
+working is **Working**, a permission prompt, question or folder-trust dialog is **Waiting for
+input**, a finished turn is **Ready**, an API error is **Error**, and a Claude that has not run a
+turn since it started or ran `/clear` is **Idle**. When rex has no report for a window, or the
+report is from another process than the one in Claude's registry, the status comes from the
+registry and transcript as usual. Notifications still fire on the registry and transcript, once
+per change. It needs the `rex` CLI. Sessions already running under tmux aren't migrated.
 
 ![Switching between sessions in a single terminal](media/demo/switch.gif)
 
