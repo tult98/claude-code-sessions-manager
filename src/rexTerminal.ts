@@ -37,7 +37,9 @@ const DATA_PROTOCOL = 'rex.data.terminal.v1'
 const STREAM_CLOSED_BLOCK = 4000
 const FORMAT_MAX_BYTES = 983_040
 const WRITE_CHUNK = 16_384
-const SETTLE_TIMEOUT_MS = 1_500
+const VERIFY_QUIET_MS = 100
+const VERIFY_MAX_WAIT_MS = 300
+const VERIFY_ROUNDS = 3
 const RECONNECT_DELAY_MS = 1_000
 const RECONNECT_ATTEMPTS = 30
 const APC_END = Buffer.from('\x1b\\')
@@ -88,14 +90,14 @@ class Link {
 
   private marker: Buffer | undefined
   private stream: Buffer = Buffer.alloc(0)
-  private phase: 'snapshot' | 'painting' | 'live' | 'settling' = 'snapshot'
+  private phase: 'snapshot' | 'painting' | 'live' = 'snapshot'
   private decoder = new StringDecoder('utf8')
   private painted: Pending | undefined
   /** Output bytes that arrived while the paint was in flight and were thrown away. */
   private dropped = 0
-  /** The size the block must come back to, and whether the nudge's smaller size was seen yet. */
-  private settleTarget: { size: Size; nudged: boolean } | undefined
-  private settleTimer: ReturnType<typeof setTimeout> | undefined
+  /** The screen text the terminal last got a full paint of, to tell whether a re-read differs. */
+  private paintedText = ''
+  private verify: { timer: ReturnType<typeof setTimeout> | undefined; deadline: number; rounds: number } | undefined
 
   constructor(
     private socketPath: string,
@@ -121,10 +123,10 @@ class Link {
     })
   }
 
-  async start(dims: Size | undefined): Promise<void> {
+  async start(): Promise<void> {
     await new Promise((resolve, reject) => (this.welcome = { resolve, reject }))
     await this.call('session.attach', { session_id: this.ref.session })
-    await this.claim(dims)
+    await this.claim()
     const { ticket } = (await this.call('data.connect', {
       session_id: this.ref.session,
       block_id: this.ref.block,
@@ -137,18 +139,19 @@ class Link {
     })
   }
 
-  /** Make this client the block's owner, so the terminal takes VS Code's size. */
-  async claim(dims: Size | undefined): Promise<void> {
+  /**
+   * Ask for the block, never take it: 'request' only succeeds while nobody owns
+   * it, and rex hands it over later if its owner leaves. A Rex app that owns the
+   * block keeps its size, so resizing here would make its view re-lay out.
+   */
+  async claim(): Promise<void> {
     const result = (await this.call('session.own_block', {
       session_id: this.ref.session,
       block_ids: [this.ref.block],
-      mode: 'take',
+      mode: 'request',
     })) as { blocks?: { block_id?: string; owner?: string | null }[] }
     this.owner = result.blocks?.find((b) => b.block_id === this.ref.block)?.owner ?? undefined
     this.on.size()
-    if (dims) {
-      await this.resize(dims)
-    }
   }
 
   ownsBlock(): boolean {
@@ -166,7 +169,7 @@ class Link {
   /** Detach for good: a 1000 close ends the data stream and this rex client, releasing ownership. */
   close(): void {
     this.dead = true
-    clearTimeout(this.settleTimer)
+    this.stopVerify()
     this.data?.close(1000)
     this.control.close(1000)
   }
@@ -255,7 +258,7 @@ class Link {
    * arrives while that paint is in flight is dropped too, since the painted
    * screen may already hold it and replaying it would draw it twice. Nothing
    * orders the `format` reply against the stream, so some of those bytes may
-   * not be in the painted screen; `settle` repairs that.
+   * not be in the painted screen; `verifyScreen` repairs that.
    */
   private onStream(chunk: Buffer): void {
     const marker = this.marker
@@ -263,6 +266,7 @@ class Link {
       return
     }
     this.stream = this.stream.length ? Buffer.concat([this.stream, chunk]) : chunk
+    this.armVerify(false)
     for (;;) {
       const start = this.stream.indexOf(marker)
       if (start < 0) {
@@ -302,7 +306,6 @@ class Link {
     if (msg.type === 'resize' && msg.cols && msg.rows) {
       this.rexSize = { columns: msg.cols, rows: msg.rows }
       this.on.size()
-      this.onSettleMarker(this.rexSize)
       if (this.phase === 'snapshot') {
         this.phase = 'painting'
         void this.paint()
@@ -312,31 +315,37 @@ class Link {
     }
   }
 
+  private async readScreen(): Promise<string> {
+    let reply = (await this.blockCall('com.superlogical.terminal.format', FORMAT_ARGS)) as {
+      content: string
+      id?: number
+      eof?: boolean
+    }
+    let screen = reply.content
+    const id = reply.id
+    while (id !== undefined && reply.eof === false) {
+      const part = (await this.blockCall('com.superlogical.terminal.blob_read', {
+        id,
+        offset: Buffer.byteLength(screen),
+        max_bytes: FORMAT_MAX_BYTES,
+      })) as { data: string; eof: boolean }
+      screen += part.data
+      reply = { content: '', eof: part.eof }
+    }
+    return screen
+  }
+
   private async paint(): Promise<void> {
     try {
-      let reply = (await this.blockCall('com.superlogical.terminal.format', FORMAT_ARGS)) as {
-        content: string
-        id?: number
-        eof?: boolean
-      }
-      let screen = reply.content
-      const id = reply.id
-      while (id !== undefined && reply.eof === false) {
-        const part = (await this.blockCall('com.superlogical.terminal.blob_read', {
-          id,
-          offset: Buffer.byteLength(screen),
-          max_bytes: FORMAT_MAX_BYTES,
-        })) as { data: string; eof: boolean }
-        screen += part.data
-        reply = { content: '', eof: part.eof }
-      }
+      const screen = await this.readScreen()
+      this.paintedText = screen
       // RIS first: a repaint after a reconnect must not land on top of the old screen.
       this.on.output('\x1bc' + screen)
       this.ready = true
-      if (this.dropped > 0 && this.ownsBlock() && this.rexSize) {
-        void this.settle(this.rexSize)
-      } else {
-        this.phase = 'live'
+      this.phase = 'live'
+      if (this.dropped > 0) {
+        this.verify = { timer: undefined, deadline: Date.now() + VERIFY_MAX_WAIT_MS, rounds: VERIFY_ROUNDS }
+        this.armVerify(true)
       }
       this.painted?.resolve(undefined)
     } catch (error) {
@@ -347,46 +356,58 @@ class Link {
   /**
    * Output dropped during the paint may have been newer than the painted
    * screen, which leaves a diff-based program (Claude's TUI repaints only the
-   * cells that changed) drawing on top of stale cells for good. Nudge the size
-   * and put it back: the program redraws at each size, and the stream's own
-   * `resize` messages mark where its output is ordered after the paint. Output
-   * is applied from the marker for the original size onward.
+   * cells that changed) drawing on top of stale cells for good. The size can't
+   * be nudged to make it redraw, since a Rex app owning the block would re-lay
+   * out. Instead, once the stream has been quiet, read the screen again and
+   * repaint if it differs from the last full paint. Any output since that paint
+   * changed the screen, so a difference means the terminal may be out of step.
    */
-  private async settle(size: Size): Promise<void> {
-    this.phase = 'settling'
-    this.settleTarget = { size, nudged: false }
-    this.settleTimer = setTimeout(() => this.endSettle(), SETTLE_TIMEOUT_MS)
-    try {
-      const nudge = size.columns > 1 ? { columns: size.columns - 1, rows: size.rows } : { columns: size.columns, rows: size.rows - 1 }
-      await this.resize(nudge)
-      await this.resize(size)
-    } catch {
-      this.endSettle()
-    }
-  }
-
-  private onSettleMarker(size: Size): void {
-    const target = this.settleTarget
-    if (!target) {
+  private armVerify(force: boolean): void {
+    const v = this.verify
+    if (!v || (!force && Date.now() >= v.deadline)) {
       return
     }
-    if (size.columns !== target.size.columns || size.rows !== target.size.rows) {
-      target.nudged = true
-    } else if (target.nudged) {
-      this.endSettle()
+    clearTimeout(v.timer)
+    v.timer = setTimeout(() => void this.verifyScreen(), VERIFY_QUIET_MS)
+  }
+
+  private async verifyScreen(): Promise<void> {
+    const v = this.verify
+    if (!v || this.dead) {
+      return
+    }
+    this.phase = 'painting'
+    this.dropped = 0
+    try {
+      const screen = await this.readScreen()
+      if (screen !== this.paintedText) {
+        this.paintedText = screen
+        this.on.output('\x1bc' + screen)
+      }
+    } catch {
+      this.stopVerify()
+      this.phase = 'live'
+      return
+    }
+    this.phase = 'live'
+    v.rounds--
+    if (this.dropped > 0 && v.rounds > 0) {
+      v.deadline = Date.now() + VERIFY_MAX_WAIT_MS
+      this.armVerify(true)
+    } else {
+      this.stopVerify()
     }
   }
 
-  private endSettle(): void {
-    clearTimeout(this.settleTimer)
-    this.settleTarget = undefined
-    this.phase = 'live'
+  private stopVerify(): void {
+    clearTimeout(this.verify?.timer)
+    this.verify = undefined
   }
 
   private fail(error: LinkError): void {
     const wasDead = this.dead
     this.dead = true
-    clearTimeout(this.settleTimer)
+    this.stopVerify()
     this.welcome?.reject(error)
     this.painted?.reject(error)
     for (const waiter of this.pending.values()) {
@@ -475,11 +496,6 @@ export class RexTerminal implements vscode.Pseudoterminal {
     if (!link) {
       return
     }
-    // Typing here means the user is working in VS Code now, so its size wins
-    // over a Rex app that took the block meanwhile.
-    if (!link.ownsBlock()) {
-      void link.claim(this.dims).catch(() => undefined)
-    }
     this.outbox += data
     void this.flush()
   }
@@ -511,12 +527,13 @@ export class RexTerminal implements vscode.Pseudoterminal {
       lost: (error) => this.lost(link, error),
     })
     this.link = link
-    await link.start(this.dims)
+    await link.start()
   }
 
   /**
    * While another client owns the block, the program runs at that client's
    * size; pin VS Code's terminal to it so the screen isn't drawn at the wrong width.
+   * When nobody else owns it, size it to the panel: no app view exists to re-lay out.
    */
   private followSize(link: Link): void {
     if (this.link !== link) {
@@ -525,9 +542,14 @@ export class RexTerminal implements vscode.Pseudoterminal {
     if (!link.ownsBlock() && link.rexSize) {
       this.overridden = true
       this.dimsEmitter.fire(link.rexSize)
-    } else if (this.overridden) {
-      this.overridden = false
-      this.dimsEmitter.fire(undefined)
+    } else if (link.ownsBlock()) {
+      if (this.overridden) {
+        this.overridden = false
+        this.dimsEmitter.fire(undefined)
+      }
+      if (this.dims) {
+        void link.resize(this.dims).catch(() => undefined)
+      }
     }
   }
 
