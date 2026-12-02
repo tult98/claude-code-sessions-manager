@@ -53,3 +53,8 @@ function probe(name: string, candidates: string[]): string | undefined {
 
   return undefined
 }
+
+/** Single-quote for a shell command line. */
+export function sq(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}

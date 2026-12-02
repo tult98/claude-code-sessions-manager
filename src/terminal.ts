@@ -3,17 +3,33 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import { encodeProjectPath } from './transcript.js'
-import { disableMux, hasSession, initMux, killSession, launchSpec, listSessions, muxReady, sendKeys } from './mux.js'
+import {
+  disableMux,
+  hasSession,
+  hostsTerminals,
+  initMux,
+  killSession,
+  launchSpec,
+  listSessions,
+  muxReady,
+  openExternal,
+  revealExternal,
+  sendKeys,
+} from './mux.js'
 import type { MuxSession } from './mux.js'
 
 /**
- * Sessions are hosted one of two ways.
+ * Sessions are hosted one of three ways.
  *
  * The tmux strategy (default, whenever tmux is available) keeps **one** VS Code
  * terminal open at a time: each session runs in a detached tmux session and the
  * terminal is merely an attached client, so switching sessions disposes one
  * client and creates another while every `claude` keeps running in the
  * background — the session you leave is still working when you come back.
+ *
+ * The rex strategy (`heroCode.terminalMultiplexer: "rex"`) opens no VS Code terminal
+ * at all: each session is a window in a rex session and the user views it in the Rex
+ * app.
  *
  * The legacy strategy (no tmux, or `heroCode.terminalMultiplexer: "off"`) is the
  * original one terminal per session, kept alive forever.
@@ -274,6 +290,26 @@ function attachHostedTerminal(sessionId: string, name: string, cwd: string, clau
 }
 
 /**
+ * Create or focus the session's rex window. A rex failure demotes the rest of the
+ * window to per-session terminals, so the caller falls through to the legacy path
+ * when this returns false.
+ */
+function openInRex(sessionId: string, cwd: string, claudeCmd: string): boolean {
+  try {
+    openExternal(sessionId, cwd, claudeCmd)
+  } catch {
+    disableMux()
+    void vscode.window.showWarningMessage(
+      'Claude Code Sessions Manager could not reach rex; falling back to one terminal per session.',
+    )
+    return false
+  }
+  starting.set(sessionId, Date.now())
+  sessionCache = undefined
+  return true
+}
+
+/**
  * Resume a Claude session in the terminal. If it's already the session on
  * screen this just reveals it. Under tmux the panel keeps a single terminal and
  * swaps which session it is attached to; without tmux each session keeps its own
@@ -301,7 +337,18 @@ export function openSessionTerminal(sessionId: string, title?: string, resumeId?
   const target = resumeId || sessionId
   const name = formatName(title || `Claude ${sessionId.slice(0, 8)}`, sessionId)
 
-  if (muxReady()) {
+  if (muxReady() && !hostsTerminals()) {
+    const cwd = findSessionCwd(target) ?? (hasSession(sessionId) ? os.homedir() : undefined)
+    if (cwd === undefined) {
+      void vscode.window.showWarningMessage(
+        `Could not locate the workspace folder for this session, so it can't be resumed.`,
+      )
+      return
+    }
+    if (openInRex(sessionId, cwd, `claude --resume ${target}`)) {
+      return
+    }
+  } else if (muxReady()) {
     // An existing tmux session ignores cwd and the command, so an unresolvable
     // workspace folder only blocks the case where we'd actually be creating one.
     const cwd = findSessionCwd(target) ?? (hasSession(sessionId) ? os.homedir() : undefined)
@@ -346,7 +393,11 @@ export function openNewSessionTerminal(cwd: string, sessionId: string): void {
 
   const name = formatName(`Claude (${path.basename(cwd)})`, sessionId)
 
-  if (muxReady()) {
+  if (muxReady() && !hostsTerminals()) {
+    if (openInRex(sessionId, cwd, `claude --session-id ${sessionId}`)) {
+      return
+    }
+  } else if (muxReady()) {
     attachHostedTerminal(sessionId, name, cwd, `claude --session-id ${sessionId}`)
     return
   }
@@ -444,7 +495,9 @@ export function mentionInSessionTerminal(sessionId: string, text: string): boole
   if (!sendKeys(sessionId, text)) {
     return false
   }
-  if (attached?.id === sessionId) {
+  if (!hostsTerminals()) {
+    revealExternal(sessionId)
+  } else if (attached?.id === sessionId) {
     attached.terminal.show()
   } else {
     openSessionTerminal(sessionId)

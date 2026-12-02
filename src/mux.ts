@@ -1,14 +1,15 @@
 import * as vscode from 'vscode'
 import {
-  builtinHasSession,
-  builtinKillSession,
-  builtinLaunch,
-  builtinReady,
-  builtinSendKeys,
-  builtinSessions,
-  disableBuiltin,
-  initBuiltin,
-} from './builtin.js'
+  disableRex,
+  initRex,
+  rexHasSession,
+  rexKillSession,
+  rexOpen,
+  rexReady,
+  rexReveal,
+  rexSendKeys,
+  rexSessions,
+} from './rex.js'
 import {
   attachArgs,
   disableTmux,
@@ -26,7 +27,8 @@ import {
  * One interface over the session backends, chosen by `heroCode.terminalMultiplexer`:
  *
  * - `auto`    — a private tmux server (the default),
- * - `builtin` — the extension's own session host (libghostty-vt + node-pty),
+ * - `rex`     — one rex session per project, one rex window per Claude session,
+ *                viewed in the Rex app instead of a VS Code terminal,
  * - `off`     — neither: one plain integrated terminal per session.
  *
  * The setting is read live, so switching needs no reload. Sessions already
@@ -46,7 +48,7 @@ export interface LaunchSpec {
   env: Record<string, string | null>
 }
 
-type Backend = 'tmux' | 'builtin'
+type Backend = 'tmux' | 'rex'
 
 function configured(): string {
   return vscode.workspace.getConfiguration('heroCode').get<string>('terminalMultiplexer') ?? 'auto'
@@ -55,8 +57,8 @@ function configured(): string {
 /** The backend that will host the next session, or undefined for plain terminals. */
 function active(): Backend | undefined {
   const mode = configured()
-  if (mode === 'builtin') {
-    return builtinReady() ? 'builtin' : undefined
+  if (mode === 'rex') {
+    return rexReady() ? 'rex' : undefined
   }
   return mode === 'auto' && tmuxReady() ? 'tmux' : undefined
 }
@@ -68,8 +70,8 @@ export function muxReady(): boolean {
 /** Probe and start whichever backend is selected. Safe to call again after a setting change. */
 export async function initMux(context: vscode.ExtensionContext): Promise<void> {
   const mode = configured()
-  if (mode === 'builtin') {
-    await initBuiltin(context)
+  if (mode === 'rex') {
+    initRex()
   } else if (mode === 'auto') {
     initTmux(context)
   }
@@ -77,8 +79,8 @@ export async function initMux(context: vscode.ExtensionContext): Promise<void> {
 
 /** Demote the selected backend for the rest of the window after it fails at runtime. */
 export function disableMux(): void {
-  if (configured() === 'builtin') {
-    disableBuiltin()
+  if (configured() === 'rex') {
+    disableRex()
   } else {
     disableTmux()
   }
@@ -86,8 +88,8 @@ export function disableMux(): void {
 
 export function listSessions(): Map<string, MuxSession> {
   switch (active()) {
-    case 'builtin':
-      return new Map(builtinSessions())
+    case 'rex':
+      return rexSessions()
     case 'tmux':
       return tmuxListSessions()
     default:
@@ -97,8 +99,8 @@ export function listSessions(): Map<string, MuxSession> {
 
 export function hasSession(sessionId: string): boolean {
   switch (active()) {
-    case 'builtin':
-      return builtinHasSession(sessionId)
+    case 'rex':
+      return rexHasSession(sessionId)
     case 'tmux':
       return tmuxHasSession(sessionId)
     default:
@@ -108,8 +110,8 @@ export function hasSession(sessionId: string): boolean {
 
 export function killSession(sessionId: string): void {
   switch (active()) {
-    case 'builtin':
-      builtinKillSession(sessionId)
+    case 'rex':
+      rexKillSession(sessionId)
       break
     case 'tmux':
       tmuxKillSession(sessionId)
@@ -120,8 +122,8 @@ export function killSession(sessionId: string): void {
 /** Type `text` into a session without submitting it. */
 export function sendKeys(sessionId: string, text: string): boolean {
   switch (active()) {
-    case 'builtin':
-      return builtinSendKeys(sessionId, text)
+    case 'rex':
+      return rexSendKeys(sessionId, text)
     case 'tmux':
       return tmuxSendKeys(sessionId, text)
     default:
@@ -129,10 +131,22 @@ export function sendKeys(sessionId: string, text: string): boolean {
   }
 }
 
+/** Whether the active backend runs in VS Code terminals (tmux) rather than an external UI (rex). */
+export function hostsTerminals(): boolean {
+  return active() === 'tmux'
+}
+
+/** Show a session in the backend's own UI, creating it first if needed. Throws on failure. */
+export function openExternal(sessionId: string, cwd: string, claudeCmd: string): void {
+  rexOpen(sessionId, cwd, claudeCmd)
+}
+
+/** Bring an existing session to the front of the backend's own UI. */
+export function revealExternal(sessionId: string): boolean {
+  return rexReveal(sessionId)
+}
+
 /** How the VS Code terminal should attach to (or create) the session. */
 export function launchSpec(sessionId: string, cwd: string, claudeCmd: string): LaunchSpec {
-  if (active() === 'builtin') {
-    return builtinLaunch(sessionId, cwd, claudeCmd)
-  }
   return { shellPath: tmuxBinary(), shellArgs: attachArgs(sessionId, cwd, claudeCmd), env: terminalEnv() }
 }

@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { execFileSync } from 'child_process'
-import { findExecutable, loginShell } from './shellEnv.js'
+import { findExecutable, loginShell, sq } from './shellEnv.js'
 
 /**
  * A private tmux server that hosts every Claude session, so the panel only ever
@@ -272,11 +272,6 @@ export function sendKeys(sessionId: string, text: string): boolean {
   // `-l` sends the text literally (no key-name lookup); `--` stops tmux reading
   // a leading `-` in the text as a flag.
   return run(['send-keys', '-t', paneTarget(sessionId), '-l', '--', text]) !== undefined
-}
-
-/** Single-quote for the shell command we hand to tmux. */
-function sq(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
 /**
