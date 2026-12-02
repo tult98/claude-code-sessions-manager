@@ -10,18 +10,8 @@ media/demo/**
 media/screenshot.png
 scripts/**
 src/**
-# Everything the extension needs is bundled into dist/ by esbuild, except the two
-# native packages the session host daemon loads at runtime.
+# Everything the extension needs is bundled into dist/ by esbuild.
 node_modules/**
-!node_modules/node-pty/lib/**
-!node_modules/node-pty/prebuilds/**
-!node_modules/node-pty/package.json
-!node_modules/node-pty/LICENSE
-!node_modules/@coder/libghostty-vt-node/dist/**
-!node_modules/@coder/libghostty-vt-node/prebuilds/**
-!node_modules/@coder/libghostty-vt-node/package.json
-!node_modules/node-gyp-build/**
-node_modules/node-pty/prebuilds/win32-*/**
 .gitignore
 .yarnrc
 esbuild.js

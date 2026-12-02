@@ -39,12 +39,12 @@
           "type": "string",
           "enum": [
             "auto",
-            "builtin",
+            "rex",
             "off"
           ],
           "enumDescriptions": [
             "Run each session in a background tmux session so a single terminal can switch between them instantly and the session you switch away from keeps working (default). Falls back to one terminal per session when tmux is unavailable.",
-            "Run sessions in the extension's own background session host (no tmux needed; currently Apple Silicon Macs only, since both native modules need a prebuilt binary; other platforms fall back to one terminal per session). Native text selection works without holding Shift. Sessions already running under tmux are not migrated.",
+            "Run each project as a Rex session and each Claude session as a window in it. There is no VS Code terminal: you view the sessions in the Rex app. Requires the `rex` CLI.",
             "Open one integrated terminal per session."
           ],
           "default": "auto",
@@ -187,8 +187,6 @@
     "demo": "node scripts/demo/record.mjs"
   },
   "dependencies": {
-    "@coder/libghostty-vt-node": "0.1.0-beta.7",
-    "node-pty": "1.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
